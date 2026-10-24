@@ -1,0 +1,213 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { CheckoutService } from '../src/modules/checkout/checkout.service';
+import { AuthService } from '../src/modules/auth/auth.service';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { PaymentMethod } from '@ateevibes/shared';
+
+describe('Promo Abuse & Rate Limit Lockout Tests', () => {
+  let checkoutService: CheckoutService;
+  let authService: AuthService;
+  let mockPrisma: any;
+  let mockInventoryService: any;
+  let mockJwtService: any;
+  let mockConfigService: any;
+
+  beforeEach(() => {
+    mockPrisma = {
+      isConnected: true,
+      product: {
+        findMany: async () => [
+          {
+            id: 'prod-1',
+            name: 'Ateevibes Tee',
+            mrp: 1000,
+            variants: [{ id: 'var-1', colourName: 'Black' }],
+          },
+        ],
+      },
+      order: {
+        findFirst: async ({ where }: any) => {
+          // If checking for email "prior@example.com" or phone "9876543210"
+          const conditions = where.OR || [];
+          for (const cond of conditions) {
+            if (
+              cond.shippingAddress?.email?.equals === 'prior@example.com' ||
+              cond.shippingAddress?.phone?.contains === '9876543210' ||
+              cond.customerId === 'cust-repeat'
+            ) {
+              return { id: 'ATV-PRIOR-001', status: 'delivered' };
+            }
+          }
+          return null;
+        },
+        create: async ({ data }: any) => ({
+          id: 'ATV-NEW-999',
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+      },
+      user: {
+        findUnique: async ({ where }: any) => {
+          if (where.email === 'lockout@test.com') {
+            return {
+              id: 'user-lockout',
+              email: 'lockout@test.com',
+              name: 'Lockout User',
+              passwordHash: '$2a$10$abcdefghijklmnopqrstuvwxyz1234567890abcdef', // Non-matching hash
+              isActive: true,
+              role: 'CUSTOMER',
+            };
+          }
+          return null;
+        },
+      },
+      auditLog: {
+        create: async () => ({}),
+      },
+    };
+
+    mockInventoryService = {
+      reserveStockForOrder: async () => ({ success: true }),
+      releaseReservationForCreatedOrder: async () => ({ success: true }),
+    };
+
+    mockJwtService = {
+      sign: () => 'mock-jwt-token',
+      verify: () => ({ sub: 'user-1', email: 'test@test.com' }),
+    };
+
+    mockConfigService = {
+      get: (key: string) => {
+        if (key === 'JWT_SECRET') return 'test_secret_32_characters_long_12345';
+        if (key === 'JWT_REFRESH_SECRET') return 'test_refresh_secret_32_characters_12345';
+        return undefined;
+      },
+    };
+
+    checkoutService = new CheckoutService(
+      mockPrisma,
+      mockInventoryService,
+      mockConfigService,
+      mockJwtService,
+    );
+
+    authService = new AuthService(
+      mockPrisma,
+      mockJwtService,
+      mockConfigService,
+    );
+  });
+
+  describe('WELCOME15 First-Order Enforcement for Guests & Customers', () => {
+    const checkoutItems = [
+      {
+        productId: 'prod-1',
+        variantId: 'var-1',
+        size: 'M',
+        quantity: 2, // 2 * 1000 = 2000
+      },
+    ];
+
+    it('allows WELCOME15 for a new guest with no prior orders', async () => {
+      const quote = await checkoutService.calculateQuote({
+        items: checkoutItems,
+        promoCode: 'WELCOME15',
+        email: 'newbie@example.com',
+        phone: '9111122222',
+      });
+
+      expect(quote.promoApplied).toBe('WELCOME15');
+      expect(quote.discount).toBe(Math.round(2000 * 0.15)); // 300
+    });
+
+    it('rejects WELCOME15 during quote for guest whose normalised email has a prior non-cancelled order', async () => {
+      const quote = await checkoutService.calculateQuote({
+        items: checkoutItems,
+        promoCode: 'WELCOME15',
+        email: '  PRIOR@Example.COM  ',
+        phone: '9111122222',
+      });
+
+      expect(quote.promoApplied).toBeNull();
+      expect(quote.discount).toBe(0);
+    });
+
+    it('rejects WELCOME15 during quote for guest whose phone has a prior non-cancelled order', async () => {
+      const quote = await checkoutService.calculateQuote({
+        items: checkoutItems,
+        promoCode: 'WELCOME15',
+        email: 'different-email@example.com',
+        phone: '+91-98765-43210',
+      });
+
+      expect(quote.promoApplied).toBeNull();
+      expect(quote.discount).toBe(0);
+    });
+
+    it('rejects WELCOME15 during quote for customer whose customerId has a prior order', async () => {
+      const quote = await checkoutService.calculateQuote(
+        {
+          items: checkoutItems,
+          promoCode: 'WELCOME15',
+          email: 'unknown@example.com',
+        },
+        'cust-repeat',
+      );
+
+      expect(quote.promoApplied).toBeNull();
+      expect(quote.discount).toBe(0);
+    });
+
+    it('rejects createOrder with BadRequestException when WELCOME15 is attempted by repeat email', async () => {
+      await expect(
+        checkoutService.createOrder({
+          items: checkoutItems,
+          promoCode: 'WELCOME15',
+          paymentMethod: PaymentMethod.UPI,
+          shippingAddress: {
+            fullName: 'Repeat Customer',
+            email: 'prior@example.com',
+            phone: '9555544444',
+            addressLine1: 'Road 1',
+            city: 'Mumbai',
+            state: 'Maharashtra',
+            pincode: '400001',
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('Repeated Failed Login Lockout & Rate Limits', () => {
+    it('locks out user after 5 failed login attempts for the same email', async () => {
+      authService.resetFailedLoginsForTesting();
+
+      // 4 failed attempts should throw generic "Invalid email or password"
+      for (let i = 0; i < 4; i++) {
+        await expect(
+          authService.customerLogin({
+            email: 'lockout@test.com',
+            password: 'wrong_password',
+          }),
+        ).rejects.toThrow('Invalid email or password.');
+      }
+
+      // 5th failed attempt should trigger lockout
+      await expect(
+        authService.customerLogin({
+          email: 'lockout@test.com',
+          password: 'wrong_password',
+        }),
+      ).rejects.toThrow('Invalid email or password.');
+
+      // 6th attempt should be blocked immediately with lockout message
+      await expect(
+        authService.customerLogin({
+          email: 'lockout@test.com',
+          password: 'wrong_password',
+        }),
+      ).rejects.toThrow('Too many failed login attempts. Please try again later.');
+    });
+  });
+});

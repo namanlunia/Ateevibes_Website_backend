@@ -23,9 +23,55 @@ export class CheckoutService {
   constructor(
     private prisma: PrismaService,
     private inventoryService: InventoryService,
-    private configService: ConfigService,
-    private jwtService: JwtService,
+    private configService?: ConfigService,
+    private jwtService?: JwtService,
   ) {}
+
+  async hasPriorNonCancelledOrder(params: {
+    customerId?: string;
+    email?: string;
+    phone?: string;
+  }): Promise<boolean> {
+    if (!this.prisma?.order?.findFirst) {
+      return false;
+    }
+    const conditions: any[] = [];
+    if (params.customerId) {
+      conditions.push({ customerId: params.customerId });
+    }
+    if (params.email) {
+      const cleanEmail = params.email.trim().toLowerCase();
+      conditions.push({
+        shippingAddress: {
+          email: { equals: cleanEmail, mode: "insensitive" },
+        },
+      });
+    }
+    if (params.phone) {
+      const rawDigits = params.phone.replace(/\D/g, "");
+      const cleanPhone = rawDigits.length >= 10 ? rawDigits.slice(-10) : rawDigits;
+      if (cleanPhone.length >= 7) {
+        conditions.push({
+          shippingAddress: {
+            phone: { contains: cleanPhone },
+          },
+        });
+      }
+    }
+
+    if (conditions.length === 0) {
+      return false;
+    }
+
+    const priorOrder = await this.prisma.order.findFirst({
+      where: {
+        status: { not: "cancelled" },
+        OR: conditions,
+      },
+    });
+
+    return !!priorOrder;
+  }
 
   async calculateQuote(dto: QuoteCheckoutDto, customerId?: string) {
     if (!dto.items || dto.items.length === 0) {
@@ -102,11 +148,13 @@ export class CheckoutService {
     const promoDef = PROMO_CODES[cleanPromo];
     if (promoDef) {
       let isEligible = true;
-      if (promoDef.requiresFirstOrder && customerId && this.prisma.isConnected) {
-        const orderCount = await this.prisma.order.count({
-          where: { customerId },
+      if (promoDef.requiresFirstOrder) {
+        const hasPrior = await this.hasPriorNonCancelledOrder({
+          customerId,
+          email: dto.email,
+          phone: dto.phone,
         });
-        if (orderCount > 0) {
+        if (hasPrior) {
           isEligible = false;
         }
       }
@@ -144,9 +192,17 @@ export class CheckoutService {
         promoCode: dto.promoCode,
         isCod,
         isExpress: dto.isExpress,
+        email: dto.shippingAddress?.email,
+        phone: dto.shippingAddress?.phone,
       },
       customerId,
     );
+
+    if (dto.promoCode && !quote.promoApplied) {
+      throw new BadRequestException(
+        `Promo code ${dto.promoCode.trim().toUpperCase()} is valid for first order only or is invalid.`,
+      );
+    }
 
     const orderId = `ATV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
 
@@ -172,15 +228,19 @@ export class CheckoutService {
 
     if (!this.prisma.isConnected) {
       // Mocked response for demo when db not connected
-      const orderTokenSecret = this.configService.get<string>("ORDER_TOKEN_SECRET") || `${this.configService.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
-      const orderToken = this.jwtService.sign(
-        { orderId, type: "order_access" },
-        {
-          secret: orderTokenSecret,
-          audience: "ateevibes:order-access",
-          expiresIn: "24h",
-        },
-      );
+      const orderTokenSecret =
+        this.configService?.get<string>("ORDER_TOKEN_SECRET") ||
+        `${this.configService?.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
+      const orderToken = this.jwtService
+        ? this.jwtService.sign(
+            { orderId, type: "order_access" },
+            {
+              secret: orderTokenSecret,
+              audience: "ateevibes:order-access",
+              expiresIn: "24h",
+            },
+          )
+        : undefined;
       return {
         id: orderId,
         status: "placed",
@@ -253,15 +313,19 @@ export class CheckoutService {
       });
 
       this.logger.log(`Order ${order.id} created with atomic stock reservations for ${dto.items.length} items.`);
-      const orderTokenSecret = this.configService.get<string>("ORDER_TOKEN_SECRET") || `${this.configService.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
-      const orderToken = this.jwtService.sign(
-        { orderId: order.id, type: "order_access" },
-        {
-          secret: orderTokenSecret,
-          audience: "ateevibes:order-access",
-          expiresIn: "24h",
-        },
-      );
+      const orderTokenSecret =
+        this.configService?.get<string>("ORDER_TOKEN_SECRET") ||
+        `${this.configService?.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
+      const orderToken = this.jwtService
+        ? this.jwtService.sign(
+            { orderId: order.id, type: "order_access" },
+            {
+              secret: orderTokenSecret,
+              audience: "ateevibes:order-access",
+              expiresIn: "24h",
+            },
+          )
+        : undefined;
       return {
         ...serializeOrder(order),
         orderToken,

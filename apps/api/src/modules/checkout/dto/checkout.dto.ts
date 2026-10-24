@@ -108,6 +108,16 @@ export class QuoteCheckoutDto implements QuoteRequestPayload {
   @IsOptional()
   @IsBoolean()
   isExpress?: boolean;
+
+  @ApiPropertyOptional({ example: "naman@ateevibes.com" })
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @ApiPropertyOptional({ example: "9876543210" })
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }
 
 export class CreateOrderDto implements CreateOrderPayload {

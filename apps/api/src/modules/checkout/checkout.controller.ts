@@ -1,5 +1,6 @@
 import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CheckoutService } from './checkout.service';
 import { QuoteCheckoutDto, CreateOrderDto } from './dto/checkout.dto';
 import { Public } from '../../common/decorators/public.decorator';
@@ -11,6 +12,7 @@ export class CheckoutController {
   constructor(private readonly checkoutService: CheckoutService) {}
 
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('quote')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Calculate authoritative prices, discounts, taxes, and shipping' })
@@ -20,6 +22,7 @@ export class CheckoutController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('create-order')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Atomically reserve stock and create a new checkout order' })

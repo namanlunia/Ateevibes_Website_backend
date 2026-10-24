@@ -137,4 +137,6 @@ export interface QuoteRequestPayload {
   promoCode?: string;
   isCod?: boolean;
   isExpress?: boolean;
+  email?: string;
+  phone?: string;
 }

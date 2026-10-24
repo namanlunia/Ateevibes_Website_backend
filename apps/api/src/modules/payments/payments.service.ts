@@ -201,7 +201,7 @@ export class PaymentsService {
     return { success: true, orderId: body.orderId };
   }
 
-  async processWebhook(signature: string, rawBody: string) {
+  async processWebhook(signature: string, rawBody: Buffer | string) {
     const isSimulation = isPaymentSimulationEnabled(
       this.configService,
       this.prisma.isConnected,
@@ -209,13 +209,20 @@ export class PaymentsService {
     const webhookSecret =
       this.configService.get("RAZORPAY_WEBHOOK_SECRET") || "rzp_webhook_secret_placeholder";
 
+    const rawBuffer = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf-8");
+
+    if (!signature || signature.trim() === "") {
+      throw new UnauthorizedException("Missing Razorpay webhook signature");
+    }
+
+    // Verify HMAC SHA-256 over exact raw bytes
     const expectedSignature = crypto
       .createHmac("sha256", webhookSecret)
-      .update(rawBody)
+      .update(rawBuffer)
       .digest("hex");
 
     const bufExp = Buffer.from(expectedSignature);
-    const bufSig = Buffer.from(signature || "");
+    const bufSig = Buffer.from(signature.trim());
     const signatureMatches =
       bufExp.length === bufSig.length && crypto.timingSafeEqual(bufExp, bufSig);
 
@@ -225,27 +232,73 @@ export class PaymentsService {
       }
     } else {
       // In production, invalid or missing signature ALWAYS throws
-      if (!signature || !signatureMatches) {
+      if (!signatureMatches) {
         throw new UnauthorizedException("Invalid webhook signature");
       }
     }
 
-    const payload = JSON.parse(rawBody);
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBuffer.toString("utf-8"));
+    } catch {
+      throw new BadRequestException("Malformed JSON payload in webhook body");
+    }
+
     const event = payload.event;
-    this.logger.log(`Received Razorpay webhook event: ${event}`);
+    const eventId = payload.event_id || payload.id || `evt_${Date.now()}`;
+    this.logger.log(`Received Razorpay webhook event: ${event} (Event ID: ${eventId})`);
+
+    // Idempotency check via PaymentEvent table
+    if (this.prisma.isConnected) {
+      const existingEvent = await this.prisma.paymentEvent.findUnique({
+        where: { id: eventId },
+      });
+      if (existingEvent) {
+        this.logger.log(`Duplicate webhook event ${eventId} ignored (idempotent).`);
+        return { received: true, idempotent: true, eventId };
+      }
+    }
 
     if (event === "payment.captured" && this.prisma.isConnected) {
       const paymentEntity = payload.payload?.payment?.entity;
       const orderId = paymentEntity?.notes?.orderId;
+      const paymentId = paymentEntity?.id;
+
       if (orderId) {
+        const paymentRecord = await this.prisma.payment.findFirst({
+          where: { orderId },
+        });
+
+        if (paymentRecord) {
+          await this.prisma.paymentEvent.create({
+            data: {
+              id: eventId,
+              paymentId: paymentRecord.id,
+              eventType: event,
+              rawPayload: payload,
+            },
+          });
+        }
+
         await this.prisma.order.update({
           where: { id: orderId },
           data: { paymentStatus: "paid" },
         });
+
+        if (paymentId) {
+          await this.prisma.payment.updateMany({
+            where: { orderId },
+            data: {
+              gatewayPaymentId: paymentId,
+              status: "paid",
+            },
+          });
+        }
+
         await this.inventoryService.commitReservation(orderId);
       }
     }
 
-    return { received: true };
+    return { received: true, eventId };
   }
 }

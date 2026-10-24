@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Headers, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body, Headers, Req, HttpCode, HttpStatus, RawBodyRequest } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PaymentsService } from './payments.service';
 import { Public } from '../../common/decorators/public.decorator';
@@ -33,13 +33,15 @@ export class PaymentsController {
   }
 
   @Public()
-  @Post('webhook/razorpay')
+  @Post(['webhook', 'webhook/razorpay'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Idempotent webhook handler for Razorpay payment events' })
   async handleWebhook(
-    @Headers('x-razorpay-signature') signature: string,
-    @Body() body: any,
+    @Req() req: RawBodyRequest<any>,
+    @Headers('x-razorpay-signature') signature?: string,
+    @Body() body?: any,
   ) {
-    return this.paymentsService.processWebhook(signature || '', JSON.stringify(body));
+    const rawBuffer = req?.rawBody || Buffer.from(JSON.stringify(body || {}));
+    return this.paymentsService.processWebhook(signature || '', rawBuffer);
   }
 }

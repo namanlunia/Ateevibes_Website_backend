@@ -29,6 +29,12 @@ async function bootstrap() {
         .filter(Boolean)
     : [];
 
+  if (isProduction && allowedOrigins.length === 0) {
+    throw new Error(
+      "FATAL: In production, CORS_ORIGINS must be set to a non-empty, comma-separated list of allowed origins."
+    );
+  }
+
   const allowAllInDev = !isProduction && allowedOrigins.length === 0;
 
   app.enableCors({
@@ -40,22 +46,11 @@ async function bootstrap() {
       if (allowAllInDev) {
         return callback(null, true);
       }
-      const isAllowed =
-        allowedOrigins.includes(origin) ||
-        (() => {
-          try {
-            const { hostname } = new URL(origin);
-            return hostname === "vercel.app" || hostname.endsWith(".vercel.app");
-          } catch {
-            return origin.endsWith(".vercel.app");
-          }
-        })();
-
-      if (isAllowed) {
-        callback(null, true);
-      } else {
-        callback(null, false);
+      // Strict exact allow-list matching against CORS_ORIGINS
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
       }
+      callback(new Error(`CORS error: Origin '${origin}' is not authorized by CORS_ORIGINS.`));
     },
     methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
     credentials: true,

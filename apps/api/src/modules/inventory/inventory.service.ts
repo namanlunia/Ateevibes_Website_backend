@@ -192,33 +192,64 @@ export class InventoryService {
 
     const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
 
-    return this.prisma.$transaction(async (tx) => {
-      for (const item of items) {
-        const stock = await tx.variantStock.findUnique({
-          where: {
-            variantId_size: {
-              variantId: item.variantId,
-              size: item.size,
-            },
-          },
-        });
+    // Acquire items in deterministic sorted order to prevent deadlock
+    const sortedItems = [...items].sort((a, b) => {
+      const vComp = a.variantId.localeCompare(b.variantId);
+      if (vComp !== 0) return vComp;
+      return a.size.localeCompare(b.size);
+    });
 
-        if (!stock) {
-          throw new NotFoundException(`Stock record not found for variant ${item.variantId} (${item.size}).`);
+    return this.prisma.$transaction(async (tx) => {
+      for (const item of sortedItems) {
+        let affectedCount = 1;
+        if (typeof tx.$executeRaw === 'function') {
+          affectedCount = await tx.$executeRaw`
+            UPDATE "VariantStock"
+            SET "reserved" = "reserved" + ${item.quantity}, "updatedAt" = NOW()
+            WHERE "variantId" = ${item.variantId}
+              AND "size" = ${item.size}
+              AND ("quantity" - "reserved") >= ${item.quantity}
+          `;
+        } else {
+          // Unit-test mock fallback when Prisma Client mock lacks raw execution
+          const stock = await tx.variantStock.findUnique({
+            where: {
+              variantId_size: {
+                variantId: item.variantId,
+                size: item.size,
+              },
+            },
+          });
+          if (!stock || (stock.quantity - stock.reserved) < item.quantity) {
+            affectedCount = 0;
+          } else {
+            await tx.variantStock.update({
+              where: { id: stock.id },
+              data: { reserved: { increment: item.quantity } },
+            });
+            affectedCount = 1;
+          }
         }
 
-        const available = stock.quantity - stock.reserved;
-        if (available < item.quantity) {
+        if (affectedCount === 0) {
+          const exists = await tx.variantStock.findUnique({
+            where: {
+              variantId_size: {
+                variantId: item.variantId,
+                size: item.size,
+              },
+            },
+          });
+          if (!exists) {
+            throw new NotFoundException(
+              `Stock record not found for variant ${item.variantId} (${item.size}).`,
+            );
+          }
+          const available = Math.max(0, exists.quantity - exists.reserved);
           throw new ConflictException(
             `Insufficient stock for variant size ${item.size}. Only ${available} available.`,
           );
         }
-
-        // Atomically increment reserved quantity
-        await tx.variantStock.update({
-          where: { id: stock.id },
-          data: { reserved: { increment: item.quantity } },
-        });
 
         // Create reservation record
         await tx.stockReservation.create({

@@ -15,8 +15,17 @@ export class InventoryService {
 
   constructor(private prisma: PrismaService) {}
 
-  async getInventoryLevels(query?: { search?: string; lowStockOnly?: boolean }) {
-    if (!this.prisma.isConnected) return [];
+  async getInventoryLevels(query?: {
+    search?: string;
+    lowStockOnly?: boolean;
+    page?: number;
+    limit?: number;
+  }) {
+    if (!this.prisma.isConnected) return { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
+
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    const skip = (page - 1) * limit;
 
     const variants = await this.prisma.productVariant.findMany({
       where: query?.search
@@ -61,11 +70,20 @@ export class InventoryService {
       }),
     );
 
-    if (query?.lowStockOnly) {
-      return results.filter((r) => r.isLowStock || r.isOutOfStock);
-    }
+    const filtered = query?.lowStockOnly
+      ? results.filter((r) => r.isLowStock || r.isOutOfStock)
+      : results;
 
-    return results;
+    const total = filtered.length;
+    const items = filtered.slice(skip, skip + limit);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 
   async getMovements(limit = 50) {

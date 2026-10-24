@@ -48,20 +48,42 @@ export class SupportService {
     });
   }
 
-  async findAll(query?: { status?: string; category?: string }) {
-    if (!this.prisma.isConnected) return [];
+  async findAll(query?: {
+    status?: string;
+    category?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    if (!this.prisma.isConnected) return { items: [], total: 0, page: 1, limit: 20, totalPages: 0 };
+
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    const skip = (page - 1) * limit;
 
     const where: any = {};
     if (query?.status) where.status = query.status;
     if (query?.category) where.category = query.category;
 
-    return this.prisma.supportTicket.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        messages: { orderBy: { createdAt: 'asc' } },
-      },
-    });
+    const [items, total] = await Promise.all([
+      this.prisma.supportTicket.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          messages: { orderBy: { createdAt: 'asc' } },
+        },
+      }),
+      this.prisma.supportTicket.count({ where }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 
   async findById(id: string) {

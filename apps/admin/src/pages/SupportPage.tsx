@@ -13,8 +13,11 @@ export const SupportPage: React.FC = () => {
 
   const fetchTickets = () => {
     setIsLoading(true);
-    apiClient<SupportTicket[]>('support/admin/tickets')
-      .then((data) => setTickets(data || []))
+    apiClient<SupportTicket[] | { items: SupportTicket[] }>('support/admin/tickets')
+      .then((data) => {
+        const items = Array.isArray(data) ? data : (data?.items || []);
+        setTickets(items);
+      })
       .catch((err) => console.error('Failed to load tickets:', err))
       .finally(() => setIsLoading(false));
   };

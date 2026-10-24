@@ -21,10 +21,14 @@ export class InventoryController {
   async getInventoryLevels(
     @Query('search') search?: string,
     @Query('lowStockOnly') lowStockOnly?: string,
+    @Query('page') page = 1,
+    @Query('limit') limit = 20,
   ) {
     return this.inventoryService.getInventoryLevels({
       search,
       lowStockOnly: lowStockOnly === 'true',
+      page: Number(page) || 1,
+      limit: Number(limit) || 20,
     });
   }
 

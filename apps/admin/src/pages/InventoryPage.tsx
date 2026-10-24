@@ -27,11 +27,12 @@ export const InventoryPage: React.FC = () => {
     if (lowStockOnly) params.append('lowStockOnly', 'true');
 
     Promise.all([
-      apiClient<InventoryLevel[]>(`admin/inventory?${params.toString()}`),
+      apiClient<InventoryLevel[] | { items: InventoryLevel[] }>(`admin/inventory?${params.toString()}`),
       apiClient<InventoryMovement[]>('admin/inventory/movements?limit=40'),
     ])
       .then(([levelsData, movementsData]) => {
-        setLevels(levelsData || []);
+        const items = Array.isArray(levelsData) ? levelsData : (levelsData?.items || []);
+        setLevels(items);
         setMovements(movementsData || []);
       })
       .catch((err) => console.error('Failed to load inventory data:', err))

@@ -59,8 +59,10 @@ export class ProductsService {
       ];
     }
 
-    const skip = (query.page - 1) * query.limit;
-    const take = query.limit;
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const skip = (page - 1) * limit;
+    const take = limit;
 
     let orderBy: any = { popularity: 'desc' };
     if (query.sort === 'price-asc') orderBy = { mrp: 'asc' };

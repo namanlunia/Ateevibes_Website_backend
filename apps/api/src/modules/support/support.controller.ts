@@ -37,9 +37,19 @@ export class SupportController {
   @Roles(Role.ADMIN, Role.SUPPORT_STAFF)
   @Get('admin/tickets')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'List support tickets by status and category' })
-  async findAll(@Query('status') status?: string, @Query('category') category?: string) {
-    return this.supportService.findAll({ status, category });
+  @ApiOperation({ summary: 'List support tickets by status and category with pagination' })
+  async findAll(
+    @Query('status') status?: string,
+    @Query('category') category?: string,
+    @Query('page') page = 1,
+    @Query('limit') limit = 20,
+  ) {
+    return this.supportService.findAll({
+      status,
+      category,
+      page: Number(page) || 1,
+      limit: Number(limit) || 20,
+    });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

@@ -204,6 +204,30 @@ export class CheckoutService {
       );
     }
 
+    // Launch Guard: reject unconfirmed price products in production
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.ALLOW_UNCONFIRMED_PRICES !== "true"
+    ) {
+      if (this.prisma?.isConnected && typeof this.prisma.product?.findMany === "function") {
+        const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
+        const unconfirmedProducts = await this.prisma.product.findMany({
+          where: {
+            id: { in: productIds },
+            priceConfirmed: false,
+          },
+          select: { id: true, name: true },
+        });
+
+        if (unconfirmedProducts.length > 0) {
+          const names = unconfirmedProducts.map((p) => p.name).join(", ");
+          throw new BadRequestException(
+            `Cannot place order in production: unconfirmed pricing for ${names}. Set ALLOW_UNCONFIRMED_PRICES=true to override.`,
+          );
+        }
+      }
+    }
+
     const orderId = `ATV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
 
     // Calculate delivery date estimate

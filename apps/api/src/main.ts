@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { PrismaService } from './prisma/prisma.service';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -88,6 +89,25 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, document, {
     customSiteTitle: 'Ateevibes API Documentation',
   });
+
+  // Launch guard: warn about unconfirmed prices
+  try {
+    const prisma = app.get(PrismaService);
+    if (prisma?.isConnected && typeof prisma.product?.findMany === 'function') {
+      const unconfirmed = await prisma.product.findMany({
+        where: { priceConfirmed: false },
+        select: { id: true, name: true },
+      });
+      if (unconfirmed.length > 0) {
+        const names = unconfirmed.map((p) => `${p.name} (${p.id})`).join(', ');
+        logger.warn(
+          `LAUNCH GUARD: ${unconfirmed.length} products have unconfirmed prices: [${names}]. Order placement will be blocked in production unless ALLOW_UNCONFIRMED_PRICES=true.`,
+        );
+      }
+    }
+  } catch {
+    // Non-fatal if prisma is not yet connected
+  }
 
   await app.listen(port);
   logger.log(`Ateevibes Commerce Backend running on: http://localhost:${port}/${apiPrefix}`);

@@ -29,11 +29,14 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const fallbackAllowed = isAuthFallbackEnabled({ prismaConnected: this.prisma.isConnected });
 
+    const fallbackEmail = (this.configService.get<string>("ADMIN_EMAIL") || "admin@ateevibes.com").toLowerCase();
+    const fallbackPassword = this.configService.get<string>("ADMIN_PASSWORD") || "CHANGE_ME_DEV_BOOTSTRAP_PASSWORD_14";
+
     if (!this.prisma.isConnected) {
-      if (fallbackAllowed && email === "admin@ateevibes.com" && dto.password === "AteevibesAdmin2026!") {
+      if (fallbackAllowed && email === fallbackEmail && dto.password === fallbackPassword) {
         return this.generateTokens({
           id: "admin-owner-default",
-          email: "admin@ateevibes.com",
+          email: fallbackEmail,
           name: "Ateevibes Owner",
           role: Role.OWNER,
         });

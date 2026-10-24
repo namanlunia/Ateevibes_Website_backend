@@ -1,3 +1,4 @@
+import * as crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcryptjs";
 import * as fs from "fs";
@@ -15,21 +16,35 @@ async function main() {
   console.log("🌱 Starting Ateevibes Database Seed...");
 
   // 1. Initial Admin User
-  const salt = await bcrypt.genSalt(10);
-  const passwordHash = await bcrypt.hash("AteevibesAdmin2026!", salt);
+  if (process.env.NODE_ENV === "production") {
+    console.log("ℹ️  Production mode: Skipping demo admin and customer account creation. Use bootstrap:admin to provision initial staff accounts.");
+  } else {
+    const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase() || "admin@ateevibes.com";
+    let password = process.env.ADMIN_PASSWORD || "";
+    if (!password) {
+      password = crypto.randomBytes(12).toString("base64");
+      console.log("--------------------------------------------------");
+      console.log("🔑 GENERATED ONE-TIME DEV SEED ADMIN CREDENTIALS:");
+      console.log(`   Email:    ${email}`);
+      console.log(`   Password: ${password}`);
+      console.log("--------------------------------------------------");
+    }
+    const salt = await bcrypt.genSalt(12);
+    const passwordHash = await bcrypt.hash(password, salt);
 
-  const admin = await prisma.user.upsert({
-    where: { email: "admin@ateevibes.com" },
-    update: {},
-    create: {
-      email: "admin@ateevibes.com",
-      passwordHash,
-      name: "Ateevibes Owner",
-      role: "OWNER",
-      isActive: true,
-    },
-  });
-  console.log(`✓ Admin user bootstrapped: ${admin.email} (Role: ${admin.role})`);
+    const admin = await prisma.user.upsert({
+      where: { email },
+      update: {},
+      create: {
+        email,
+        passwordHash,
+        name: "Ateevibes Owner",
+        role: "OWNER",
+        isActive: true,
+      },
+    });
+    console.log(`✓ Admin user bootstrapped: ${admin.email} (Role: ${admin.role})`);
+  }
 
   // 2. Categories & Subcategories
   const categories = [

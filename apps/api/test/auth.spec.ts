@@ -3,12 +3,17 @@ import { AuthService } from '../src/modules/auth/auth.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Role } from '@ateevibes/shared';
+import { isAuthFallbackEnabled, isPaymentSimulationEnabled } from '../src/common/mock-mode';
 
-describe('AuthService Unit Tests', () => {
+describe('AuthService & Production Mode Safety Tests', () => {
   let authService: AuthService;
   let mockPrisma: any;
   let jwtService: JwtService;
   let configService: ConfigService;
+
+  const TEST_JWT_SECRET = 'test_jwt_secret_must_be_at_least_32_characters_long_aaaa';
+  const TEST_REFRESH_SECRET = 'test_jwt_refresh_secret_at_least_32_characters_long_bbbb';
+  const TEST_ADMIN_PASSWORD = 'CHANGE_ME_DEV_BOOTSTRAP_PASSWORD_14';
 
   beforeEach(() => {
     mockPrisma = {
@@ -26,12 +31,14 @@ describe('AuthService Unit Tests', () => {
       },
     };
 
-    jwtService = new JwtService({ secret: 'test-secret' });
+    jwtService = new JwtService({ secret: TEST_JWT_SECRET });
     configService = new ConfigService({
-      JWT_SECRET: 'test-secret',
-      JWT_REFRESH_SECRET: 'test-refresh-secret',
+      JWT_SECRET: TEST_JWT_SECRET,
+      JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
       JWT_EXPIRES_IN: '1d',
       JWT_REFRESH_EXPIRES_IN: '7d',
+      ADMIN_EMAIL: 'admin@ateevibes.com',
+      ADMIN_PASSWORD: TEST_ADMIN_PASSWORD,
     });
 
     authService = new AuthService(mockPrisma, jwtService, configService);
@@ -40,7 +47,7 @@ describe('AuthService Unit Tests', () => {
   it('authenticates initial admin credentials correctly in offline/bootstrap mode', async () => {
     const result = await authService.adminLogin({
       email: 'admin@ateevibes.com',
-      password: 'AteevibesAdmin2026!',
+      password: TEST_ADMIN_PASSWORD,
     });
 
     expect(result).toBeDefined();
@@ -63,7 +70,7 @@ describe('AuthService Unit Tests', () => {
     const result = await authService.customerSignup({
       name: 'Naman Lunia',
       email: 'naman@ateevibes.com',
-      password: 'CustomerPass2026!',
+      password: 'CustomerPass14Chars!',
       phone: '+919876543210',
     });
 
@@ -76,7 +83,7 @@ describe('AuthService Unit Tests', () => {
   it('refreshes token successfully with valid refresh token', async () => {
     const loginResult = await authService.adminLogin({
       email: 'admin@ateevibes.com',
-      password: 'AteevibesAdmin2026!',
+      password: TEST_ADMIN_PASSWORD,
     });
 
     const refreshed = await authService.refreshToken({
@@ -85,5 +92,20 @@ describe('AuthService Unit Tests', () => {
 
     expect(refreshed.accessToken).toBeDefined();
     expect(refreshed.user.email).toBe('admin@ateevibes.com');
+  });
+
+  it('strictly disables auth fallback and payment simulation in production mode', () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+
+      const authFallback = isAuthFallbackEnabled({ prismaConnected: false });
+      expect(authFallback).toBe(false);
+
+      const paymentSim = isPaymentSimulationEnabled(configService, false);
+      expect(paymentSim).toBe(false);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
   });
 });

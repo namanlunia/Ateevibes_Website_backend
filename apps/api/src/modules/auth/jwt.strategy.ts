@@ -3,7 +3,7 @@ import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../../prisma/prisma.service";
-import { getRequiredSecret, DEFAULT_JWT_SECRET } from "../../config/required-env";
+import { getRequiredSecret } from "../../config/required-env";
 
 export interface JwtPayload {
   sub: string;
@@ -21,7 +21,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: getRequiredSecret(configService, "JWT_SECRET", DEFAULT_JWT_SECRET),
+      secretOrKey: getRequiredSecret(configService, "JWT_SECRET"),
     });
   }
 

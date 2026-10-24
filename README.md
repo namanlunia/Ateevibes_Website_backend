@@ -88,13 +88,16 @@ Copy `.env.example` to `.env` inside `apps/api`:
 ```bash
 cp .env.example apps/api/.env
 ```
-Default configuration:
+Default configuration template:
 ```env
 PORT=3000
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/ateevibes_db?schema=public"
-JWT_SECRET="ateevibes_super_secret_jwt_key_2026"
-JWT_EXPIRATION="7d"
-CORS_ORIGIN="http://localhost:5173,http://localhost:5174,http://localhost:3001"
+DATABASE_URL="postgresql://CHANGE_ME_USER:CHANGE_ME_PASSWORD@localhost:5432/ateevibes_commerce?schema=public"
+JWT_SECRET="CHANGE_ME_JWT_SECRET_AT_LEAST_32_CHARACTERS"
+JWT_REFRESH_SECRET="CHANGE_ME_JWT_REFRESH_SECRET_AT_LEAST_32_CHARS"
+ORDER_TOKEN_SECRET="CHANGE_ME_ORDER_TOKEN_SECRET_AT_LEAST_32_CHARS"
+ADMIN_EMAIL="CHANGE_ME_ADMIN_EMAIL"
+ADMIN_PASSWORD="CHANGE_ME_ADMIN_PASSWORD"
+CORS_ORIGINS="http://localhost:5173,http://localhost:5174"
 ```
 
 ### 3. Start Database Stack
@@ -113,7 +116,7 @@ npm --workspace=apps/api run prisma:migrate
 # Seed demo categories, products, inventory, and settings
 npm --workspace=apps/api run seed
 
-# Bootstrap initial super-admin account (admin@ateevibes.com / Ateevibes@Admin2026!)
+# Bootstrap initial super-admin account (reads ADMIN_EMAIL and ADMIN_PASSWORD from .env)
 npm --workspace=apps/api run bootstrap:admin
 ```
 

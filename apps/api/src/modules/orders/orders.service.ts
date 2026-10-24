@@ -2,11 +2,15 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
+  UnauthorizedException,
   Logger,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
-import { OrderStatus } from '@ateevibes/shared';
+import { OrderStatus, Role } from '@ateevibes/shared';
 import { serializeOrder } from '../../common/serialize-order';
 
 @Injectable()
@@ -16,7 +20,16 @@ export class OrdersService {
   constructor(
     private prisma: PrismaService,
     private inventoryService: InventoryService,
+    private configService: ConfigService,
+    private jwtService: JwtService,
   ) {}
+
+  private getOrderTokenSecret(): string {
+    return (
+      this.configService.get<string>('ORDER_TOKEN_SECRET') ||
+      `${this.configService.get<string>('JWT_SECRET') || 'ateevibes_super_secret_jwt_key_2026'}_order_access`
+    );
+  }
 
   async findAll(query?: {
     status?: string;
@@ -87,6 +100,93 @@ export class OrdersService {
     }
 
     return serializeOrder(order);
+  }
+
+  async findByIdWithAccess(id: string, authHeader?: string, orderToken?: string) {
+    let order: any = null;
+    if (this.prisma.isConnected) {
+      order = await this.prisma.order.findUnique({
+        where: { id },
+        include: {
+          items: true,
+          shippingAddress: true,
+          payments: true,
+          shipments: { include: { events: true } },
+          refunds: true,
+        },
+      });
+    }
+
+    if (!order) {
+      throw new NotFoundException(`Order with ID '${id}' not found.`);
+    }
+
+    // 1. Guest order access token check
+    if (orderToken) {
+      try {
+        const payload = this.jwtService.verify(orderToken, {
+          secret: this.getOrderTokenSecret(),
+          audience: 'ateevibes:order-access',
+        });
+        if (payload && payload.orderId === order.id) {
+          return serializeOrder(order);
+        }
+        throw new ForbiddenException('Invalid order access token for this order.');
+      } catch (err) {
+        if (err instanceof ForbiddenException) throw err;
+        throw new UnauthorizedException('Invalid or expired order access token.');
+      }
+    }
+
+    // 2. Authenticated user authorization check
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      let userPayload: any;
+      try {
+        const jwtSecret =
+          this.configService.get<string>('JWT_SECRET') || 'ateevibes_super_secret_jwt_key_2026';
+        userPayload = this.jwtService.verify(token, { secret: jwtSecret });
+      } catch {
+        throw new UnauthorizedException('Invalid or expired authentication token.');
+      }
+
+      const userRole = userPayload.role;
+      const privilegedRoles = [
+        Role.ADMIN,
+        Role.OWNER,
+        Role.FULFILMENT_STAFF,
+        Role.SUPPORT_STAFF,
+      ];
+
+      if (privilegedRoles.includes(userRole)) {
+        return serializeOrder(order);
+      }
+
+      if (userRole === Role.CUSTOMER) {
+        const customerId = userPayload.sub || userPayload.id;
+        const customerEmail = userPayload.email ? userPayload.email.toLowerCase() : null;
+        const orderCustomerId = order.customerId;
+        const orderEmail = order.shippingAddress?.email
+          ? order.shippingAddress.email.toLowerCase()
+          : null;
+
+        const isOwner =
+          (customerId && orderCustomerId === customerId) ||
+          (customerEmail && orderEmail === customerEmail);
+
+        if (isOwner) {
+          return serializeOrder(order);
+        }
+
+        // Return 404 for other customers' orders to avoid leaking existence
+        throw new NotFoundException(`Order with ID '${id}' not found.`);
+      }
+
+      throw new ForbiddenException(`Role '${userRole}' is not authorized to read order details.`);
+    }
+
+    // 3. Neither token nor auth provided
+    throw new UnauthorizedException('Authentication or valid order access token is required.');
   }
 
   /**

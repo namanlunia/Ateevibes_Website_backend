@@ -5,6 +5,7 @@ import {
   Param,
   Query,
   Body,
+  Headers,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
@@ -39,12 +40,16 @@ export class OrdersController {
     return this.ordersService.findByCustomerEmail(email);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Public()
   @Get(':id')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get order details by order ID' })
-  async getOrderById(@Param('id') id: string) {
-    return this.ordersService.findById(id);
+  @ApiOperation({ summary: 'Get order details by order ID with access control' })
+  async getOrderById(
+    @Param('id') id: string,
+    @Headers('x-order-token') orderToken?: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    return this.ordersService.findByIdWithAccess(id, authHeader, orderToken);
   }
 
   // Admin Endpoints

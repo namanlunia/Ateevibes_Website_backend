@@ -4,6 +4,8 @@ import {
   NotFoundException,
   Logger,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../../prisma/prisma.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { QuoteCheckoutDto, CreateOrderDto } from "./dto/checkout.dto";
@@ -21,6 +23,8 @@ export class CheckoutService {
   constructor(
     private prisma: PrismaService,
     private inventoryService: InventoryService,
+    private configService: ConfigService,
+    private jwtService: JwtService,
   ) {}
 
   async calculateQuote(dto: QuoteCheckoutDto, customerId?: string) {
@@ -168,6 +172,15 @@ export class CheckoutService {
 
     if (!this.prisma.isConnected) {
       // Mocked response for demo when db not connected
+      const orderTokenSecret = this.configService.get<string>("ORDER_TOKEN_SECRET") || `${this.configService.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
+      const orderToken = this.jwtService.sign(
+        { orderId, type: "order_access" },
+        {
+          secret: orderTokenSecret,
+          audience: "ateevibes:order-access",
+          expiresIn: "24h",
+        },
+      );
       return {
         id: orderId,
         status: "placed",
@@ -180,6 +193,7 @@ export class CheckoutService {
         paymentStatus: isCod ? "pending" : "paid",
         estimatedDeliveryDate,
         items: quote.items,
+        orderToken,
       };
     }
 
@@ -239,7 +253,19 @@ export class CheckoutService {
       });
 
       this.logger.log(`Order ${order.id} created with atomic stock reservations for ${dto.items.length} items.`);
-      return serializeOrder(order);
+      const orderTokenSecret = this.configService.get<string>("ORDER_TOKEN_SECRET") || `${this.configService.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
+      const orderToken = this.jwtService.sign(
+        { orderId: order.id, type: "order_access" },
+        {
+          secret: orderTokenSecret,
+          audience: "ateevibes:order-access",
+          expiresIn: "24h",
+        },
+      );
+      return {
+        ...serializeOrder(order),
+        orderToken,
+      };
     } catch (err: any) {
       this.logger.error(`Order creation failed for ${orderId}: ${err.message}. Rolling back stock reservation.`);
       await this.inventoryService.releaseReservationForCreatedOrder(orderId);

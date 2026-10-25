@@ -7,6 +7,8 @@ describe('OrdersService Lifecycle Tests', () => {
   let ordersService: OrdersService;
   let mockPrisma: any;
   let mockInventoryService: any;
+  let mockConfigService: any;
+  let mockJwtService: any;
   let releasedOrderId: string | null = null;
 
   beforeEach(() => {
@@ -36,7 +38,13 @@ describe('OrdersService Lifecycle Tests', () => {
       },
     };
 
-    ordersService = new OrdersService(mockPrisma, mockInventoryService);
+    mockConfigService = { get: () => undefined };
+    mockJwtService = {
+      verifyAsync: async () => ({ orderId: 'ATV-2026-TEST' }),
+      sign: () => 'signed_token',
+    };
+
+    ordersService = new OrdersService(mockPrisma, mockInventoryService, mockConfigService, mockJwtService);
   });
 
   it('allows valid state progression: placed -> packed', async () => {

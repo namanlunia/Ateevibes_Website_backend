@@ -103,6 +103,18 @@ async function main() {
         { id: "sub-premium-printed", slug: "premium-printed-round-neck", name: "Premium Printed Round Neck", description: "Bold brushstrokes and modern graphic textures." },
       ],
     },
+    {
+      id: "cat-kids",
+      slug: "kids",
+      name: "Kids",
+      tagline: "Mini vibes, same comfort",
+      description: "Playful designs crafted with the same premium softness and comfort for the little ones.",
+      image: "/products/500/pastel-green.jpg",
+      subCategories: [
+        { id: "sub-kids-tees", slug: "kids-tees", name: "Kids Tees", description: "Everyday comfort tees designed for active little ones." },
+        { id: "sub-kids-print", slug: "kids-print", name: "Kids Printed", description: "Vibrant prints and playful designs on soft, durable fabrics." },
+      ],
+    },
   ];
 
   for (const cat of categories) {
@@ -154,6 +166,7 @@ async function main() {
     "polo-collar": "cat-polo-collar",
     "jacquard": "cat-jacquard",
     "printed": "cat-printed",
+    "kids": "cat-kids",
   };
   const subCatMap: Record<string, string> = {
     "matty": "sub-matty",
@@ -171,6 +184,8 @@ async function main() {
     "tai-dai-half-sleeve": "sub-tai-dai-half",
     "tai-dai-full-sleeve": "sub-tai-dai-full",
     "premium-printed-round-neck": "sub-premium-printed",
+    "kids-tees": "sub-kids-tees",
+    "kids-print": "sub-kids-print",
   };
 
   const seedProductsRaw = fs.readFileSync(path.join(__dirname, "seed-products.json"), "utf8");

@@ -49,7 +49,7 @@ export const Sidebar: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         {/* Top brand header */}
         <div className="px-4 py-6 border-b border-sandstone/15">
           <div className="flex items-center gap-3">
-            <img src="/brand/logo.png" alt="Ateevibes" className="h-8 w-auto brightness-110" />
+            <img src="/brand/logo.png" alt="Ateevibes" width={128} height={32} className="h-8 w-auto brightness-110" />
             <div>
               <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-gold block">
                 Ateevibes Operations

@@ -36,7 +36,7 @@ export const LoginPage: React.FC = () => {
       <div className="w-full max-w-md bg-graphite border border-sandstone/20 rounded-2xl p-8 sm:p-10 shadow-luxury relative z-10">
         {/* Brand Header */}
         <div className="text-center mb-8">
-          <img src="/brand/logo.png" alt="Ateevibes" className="h-10 mx-auto mb-3 brightness-110" />
+          <img src="/brand/logo.png" alt="Ateevibes" width={160} height={40} className="h-10 mx-auto mb-3 brightness-110" />
           <h2 className="font-serif text-2xl font-normal text-ivory">Ateevibes Operations Platform</h2>
           <p className="text-xs text-sandstone/70 mt-1 font-sans">
             Authoritative commerce, inventory & fulfilment management

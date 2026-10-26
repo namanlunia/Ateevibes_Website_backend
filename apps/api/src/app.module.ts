@@ -25,6 +25,7 @@ import { SupportModule } from './modules/support/support.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { MediaModule } from './modules/media/media.module';
+import { HealthModule } from './modules/health/health.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { MediaModule } from './modules/media/media.module';
     AnalyticsModule,
     SettingsModule,
     MediaModule,
+    HealthModule,
   ],
   providers: [
     {

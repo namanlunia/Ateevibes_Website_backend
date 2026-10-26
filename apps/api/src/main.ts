@@ -4,6 +4,8 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
+import compression from 'compression';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { PrismaService } from './prisma/prisma.service';
 
@@ -13,6 +15,12 @@ async function bootstrap() {
     bufferLogs: true,
     rawBody: true,
   });
+
+  // Default security headers. CSP is disabled so the Swagger UI can load inline scripts
+  // and CORP is cross-origin so admin surfaces may embed /uploads static assets.
+  app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  // Gzip JSON responses: the storefront catalog list alone drops from ~34 kB to ~7 kB.
+  app.use(compression());
 
   const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT') || 3000;

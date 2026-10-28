@@ -191,7 +191,7 @@ async function main() {
   const seedProductsRaw = fs.readFileSync(path.join(__dirname, "seed-products.json"), "utf8");
   const seedProducts = JSON.parse(seedProductsRaw);
 
-  const sizes = ["S", "M", "L", "XL"];
+  const sizes = ["S", "M", "L", "XL", "XXL"];
   let totalStockRows = 0;
 
   for (let pIdx = 0; pIdx < seedProducts.length; pIdx++) {
@@ -273,15 +273,16 @@ async function main() {
           },
         });
 
-        // AFTER variants are created: idempotent upsert for EVERY size in ["S", "M", "L", "XL"]
+        // AFTER variants are created: idempotent upsert for EVERY size in ["S", "M", "L", "XL", "XXL"]
         for (const size of sizes) {
           // Realistic deterministic quantities per size:
-          // S: 8–14, M: 10–16, L: 6–12, XL: 3–8
+          // S: 8–14, M: 10–16, L: 6–12, XL: 3–8, XXL: 3–8
           let qty = 10;
           if (size === "S") qty = 8 + ((pIdx * 3 + vIdx * 2) % 7);       // 8 to 14
           else if (size === "M") qty = 10 + ((pIdx * 2 + vIdx * 3) % 7); // 10 to 16
           else if (size === "L") qty = 6 + ((pIdx * 4 + vIdx) % 7);      // 6 to 12
           else if (size === "XL") qty = 3 + ((pIdx + vIdx * 2) % 6);     // 3 to 8
+          else if (size === "XXL") qty = 3 + ((pIdx * 2 + vIdx) % 6);    // 3 to 8
 
           // Give ONE size of ONE variant per product quantity 0 for out-of-stock demo
           if (vIdx === 0 && size === "XL") {

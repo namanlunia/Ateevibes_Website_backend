@@ -340,7 +340,7 @@ export class ProductsService {
           stockBySize,
         };
       }),
-      sizes: ['S', 'M', 'L', 'XL'],
+      sizes: ['S', 'M', 'L', 'XL', 'XXL'],
     };
   }
 }

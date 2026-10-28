@@ -109,7 +109,7 @@ export function computeShippingAndTotals(input: ComputeTotalsInput): ComputeTota
 export interface CheckoutItemPayload {
   productId: string;
   variantId: string;
-  size: "S" | "M" | "L" | "XL" | string;
+  size: "S" | "M" | "L" | "XL" | "XXL" | string;
   quantity: number;
 }
 

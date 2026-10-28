@@ -57,7 +57,7 @@ export enum ProductStatus {
 
 export type SleeveType = 'half' | 'full';
 export type NeckType = 'round' | 'polo';
-export type SizeType = 'S' | 'M' | 'L' | 'XL';
+export type SizeType = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 
 export interface AddressDto {
   fullName: string;

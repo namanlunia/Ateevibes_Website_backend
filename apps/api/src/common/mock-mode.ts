@@ -30,3 +30,7 @@ export function isPaymentSimulationEnabled(
     keySecret === "rzp_secret_placeholder"
   );
 }
+
+export function isSwaggerEnabled(nodeEnv: string | undefined = process.env.NODE_ENV): boolean {
+  return nodeEnv !== "production";
+}

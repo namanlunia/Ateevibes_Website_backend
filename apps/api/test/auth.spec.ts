@@ -3,7 +3,7 @@ import { AuthService } from '../src/modules/auth/auth.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Role } from '@ateevibes/shared';
-import { isAuthFallbackEnabled, isPaymentSimulationEnabled } from '../src/common/mock-mode';
+import { isAuthFallbackEnabled, isPaymentSimulationEnabled, isSwaggerEnabled } from '../src/common/mock-mode';
 
 describe('AuthService & Production Mode Safety Tests', () => {
   let authService: AuthService;
@@ -104,6 +104,22 @@ describe('AuthService & Production Mode Safety Tests', () => {
 
       const paymentSim = isPaymentSimulationEnabled(configService, false);
       expect(paymentSim).toBe(false);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
+  });
+
+  it('gates swagger documentation so it is absent in production mode', () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      expect(isSwaggerEnabled()).toBe(false);
+      expect(isSwaggerEnabled('production')).toBe(false);
+
+      process.env.NODE_ENV = 'development';
+      expect(isSwaggerEnabled()).toBe(true);
+      expect(isSwaggerEnabled('development')).toBe(true);
+      expect(isSwaggerEnabled(undefined)).toBe(true);
     } finally {
       process.env.NODE_ENV = originalEnv;
     }

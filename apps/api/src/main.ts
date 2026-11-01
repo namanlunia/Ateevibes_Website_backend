@@ -8,6 +8,7 @@ const compression = require('compression');
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { PrismaService } from './prisma/prisma.service';
+import { isSwaggerEnabled } from './common/mock-mode';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -84,20 +85,22 @@ async function bootstrap() {
     maxAge: '1d',
   });
 
-  // OpenAPI / Swagger Documentation
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Ateevibes Commerce Engine API')
-    .setDescription(
-      'Authoritative REST API for Ateevibes menswear storefront and private admin operations platform.',
-    )
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .build();
+  // OpenAPI / Swagger Documentation (disabled in production to prevent schema disclosure)
+  if (isSwaggerEnabled(process.env.NODE_ENV)) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Ateevibes Commerce Engine API')
+      .setDescription(
+        'Authoritative REST API for Ateevibes menswear storefront and private admin operations platform.',
+      )
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document, {
-    customSiteTitle: 'Ateevibes API Documentation',
-  });
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document, {
+      customSiteTitle: 'Ateevibes API Documentation',
+    });
+  }
 
   // Launch guard: warn about unconfirmed prices
   try {
@@ -120,7 +123,9 @@ async function bootstrap() {
 
   await app.listen(port);
   logger.log(`Ateevibes Commerce Backend running on: http://localhost:${port}/${apiPrefix}`);
-  logger.log(`Interactive OpenAPI Documentation at: http://localhost:${port}/api/docs`);
+  if (isSwaggerEnabled(process.env.NODE_ENV)) {
+    logger.log(`Interactive OpenAPI Documentation at: http://localhost:${port}/api/docs`);
+  }
 }
 
 bootstrap();

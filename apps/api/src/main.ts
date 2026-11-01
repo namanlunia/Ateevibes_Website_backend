@@ -81,6 +81,7 @@ async function bootstrap() {
   // Serve static uploaded media safely
   app.useStaticAssets(join(process.cwd(), 'uploads'), {
     prefix: '/uploads/',
+    maxAge: '1d',
   });
 
   // OpenAPI / Swagger Documentation

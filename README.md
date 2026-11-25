@@ -1,6 +1,9 @@
 # Ateevibes E-Commerce Platform
 
-A production-ready e-commerce platform and management suite built specifically for **Ateevibes** — a contemporary luxury menswear and streetwear brand.
+A production-ready e-commerce platform and management suite built specifically for **Ateevibes**, a contemporary luxury menswear and streetwear brand.
+
+- **Frontend Repository**: [https://github.com/namanlunia/Ateevibes_Website](https://github.com/namanlunia/Ateevibes_Website)
+- **Live Storefront**: [https://clothing-rose-three.vercel.app/](https://clothing-rose-three.vercel.app/)
 
 The system adheres strictly to the Ateevibes brand identity:
 - **Matte Black** (`#111111`) & **Deep Charcoal** (`#191919`)

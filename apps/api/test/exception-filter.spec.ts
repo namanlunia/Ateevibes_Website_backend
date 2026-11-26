@@ -74,6 +74,6 @@ describe('AllExceptionsFilter error envelope', () => {
     expect(response.status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
     const body = json.mock.calls[0][0];
     expect(body.error).toBe('Internal Server Error');
-    expect(body.message).toBe('boom');
+    expect(body.message).toBe('An unexpected error occurred. Please try again.');
   });
 });

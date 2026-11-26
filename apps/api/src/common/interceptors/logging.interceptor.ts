@@ -17,13 +17,14 @@ export class LoggingInterceptor implements NestInterceptor {
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
     const { method, originalUrl, ip } = req;
+    const sanitizedUrl = originalUrl ? originalUrl.split('?')[0] : '';
     const start = Date.now();
 
     return next.handle().pipe(
       tap(() => {
         const duration = Date.now() - start;
         const statusCode = res.statusCode;
-        this.logger.log(`[${method}] ${originalUrl} ${statusCode} - ${duration}ms (${ip})`);
+        this.logger.log(`[${method}] ${sanitizedUrl} ${statusCode} - ${duration}ms (${ip})`);
       }),
     );
   }

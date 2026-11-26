@@ -48,15 +48,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error = resObj.error || errorLabel;
     } else if (typeof exceptionResponse === 'string') {
       message = exceptionResponse;
-    } else if (exception instanceof Error) {
-      message = exception.message;
     }
 
-    // Log error securely without leaking sensitive tokens
+    const cleanPath = request.url ? request.url.split('?')[0] : '';
+    const serverMessage = exception instanceof Error ? exception.message : message;
+
+    // Log error securely server-side without leaking raw internal errors or sensitive query PII
     if (status >= 500) {
-      this.logger.error(`[${request.method}] ${request.url} - ${status} - ${message}`, (exception as any)?.stack);
+      this.logger.error(`[${request.method}] ${cleanPath} - ${status} - ${serverMessage}`, (exception as any)?.stack);
     } else {
-      this.logger.warn(`[${request.method}] ${request.url} - ${status} - ${message}`);
+      this.logger.warn(`[${request.method}] ${cleanPath} - ${status} - ${serverMessage}`);
     }
 
     response.status(status).json({
@@ -65,7 +66,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error,
       message,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: cleanPath,
     });
   }
 }

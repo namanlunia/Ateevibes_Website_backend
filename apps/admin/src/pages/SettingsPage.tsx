@@ -95,9 +95,9 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="p-3 bg-ivory rounded-lg border border-sandstone sm:col-span-2">
-            <span className="text-[10px] uppercase font-bold text-ink-500 block">Return Policy Rule</span>
+            <span className="text-[10px] uppercase font-bold text-ink-500 block">Return & Exchange Policy Rule</span>
             <span className="font-semibold text-obsidian text-xs">
-              Ateevibes batch production. Sales final upon delivery unless transit damage is verified within 48 hours. No 7-day return policy.
+              Returns within 24 hours (defective, damaged, incorrect, undelivered) for 50-day store credit coupon. Size-only exchanges within 48 hours (₹250 fee, max 1 per order, subject to stock). Sale items final.
             </span>
           </div>
         </div>

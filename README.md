@@ -9,7 +9,7 @@ The system adheres strictly to the Ateevibes brand identity:
 - **Matte Black** (`#111111`) & **Deep Charcoal** (`#191919`)
 - **Champagne Gold** (`#C9A45C`) & **Light Champagne** (`#E2CB97`)
 - **Warm Ivory** (`#F5F1E8`) & **Warm Sandstone** (`#D8D2C7`)
-- **Strict Policy Accuracy**: Zero false 7-day return claims.
+- **Strict Policy Accuracy**: Authoritative returns, refunds and exchanges policy (24-hour return window for defective/damaged/incorrect/undelivered items refunded as 50-day store credit, 48-hour size exchange for ₹250 fee, final sale on sale items). Zero false return claims.
 
 ---
 

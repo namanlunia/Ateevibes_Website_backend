@@ -323,7 +323,7 @@ async function main() {
     { key: "FREE_SHIPPING_THRESHOLD", value: "1499", description: "Cart threshold in INR for free standard delivery" },
     { key: "STANDARD_SHIPPING_FEE", value: "79", description: "Standard courier delivery fee in INR" },
     { key: "COD_FEE", value: "49", description: "Cash on delivery handling fee in INR" },
-    { key: "RETURN_POLICY_STATEMENT", value: "Ateevibes limited batch production. Sales final upon delivery unless transit damage is verified within 48 hours.", description: "Authoritative return policy note" },
+    { key: "RETURN_POLICY_STATEMENT", value: "Returns accepted within 24 hours of delivery for defective, damaged, incorrect, or undelivered items (refunded as store credit coupon valid for 50 days). Size-only exchanges within 48 hours for ₹250 fee (max 1 per order, subject to stock). Sale items final.", description: "Authoritative returns and exchanges policy statement" },
   ];
 
   for (const s of settings) {

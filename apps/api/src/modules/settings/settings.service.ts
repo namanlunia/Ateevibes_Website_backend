@@ -14,7 +14,8 @@ export class SettingsService {
       standardShippingFee: 79,
       codFee: 49,
       ateOrigin: 'Mumbai, Maharashtra, India',
-      returnPolicy: 'Ateevibes batch production. Sales final unless transit damage reported within 48 hours.',
+      returnPolicy:
+        'Returns accepted within 24 hours of delivery for defective, damaged, incorrect, or undelivered items (refunded as store credit coupon valid for 50 days). Size-only exchanges within 48 hours for ₹250 fee (max 1 per order, subject to stock). Sale items final.',
     };
   }
 

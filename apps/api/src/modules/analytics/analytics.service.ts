@@ -61,7 +61,7 @@ export class AnalyticsService {
     let paidOrdersCount = 0;
     let pendingOrdersCount = 0;
     let deliveredOrdersCount = 0;
-    let grossRevenue = 0;
+    let netRevenue = 0;
     let discountsTotal = 0;
 
     for (const group of orderGroups) {
@@ -76,12 +76,23 @@ export class AnalyticsService {
       if (group.status === "delivered") {
         deliveredOrdersCount += count;
       }
-      grossRevenue += Number(group._sum.grandTotal || 0);
-      discountsTotal += Number(group._sum.discount || 0);
+
+      // Restrict revenue calculation to paid, non-cancelled/refunded orders
+      const isEligibleRevenue =
+        group.paymentStatus === "paid" &&
+        group.status !== "cancelled" &&
+        group.status !== "refunded";
+
+      if (isEligibleRevenue) {
+        netRevenue += Number(group._sum.grandTotal || 0);
+        discountsTotal += Number(group._sum.discount || 0);
+      }
     }
 
-    const netRevenue = grossRevenue - discountsTotal;
-    const averageOrderValue = totalOrders > 0 ? Math.round(grossRevenue / totalOrders) : 0;
+    // Since grandTotal already includes discounts (deducted in contract),
+    // gross revenue before discount is netRevenue + discountsTotal.
+    const grossRevenue = netRevenue + discountsTotal;
+    const averageOrderValue = paidOrdersCount > 0 ? Math.round(grossRevenue / paidOrdersCount) : 0;
     const lowStockCount = variantStocks.filter(
       (vs) => vs.quantity - vs.reserved <= vs.lowStockThreshold,
     ).length;

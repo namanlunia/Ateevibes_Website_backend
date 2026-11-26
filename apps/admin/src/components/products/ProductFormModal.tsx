@@ -22,6 +22,7 @@ interface VariantRow {
   stockM: number;
   stockL: number;
   stockXL: number;
+  stockXXL: number;
 }
 
 interface ProductFormModalProps {
@@ -71,6 +72,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       stockM: 12,
       stockL: 8,
       stockXL: 4,
+      stockXXL: 2,
     },
   ]);
 
@@ -110,6 +112,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             stockM: v.stockBySize?.M ?? 12,
             stockL: v.stockBySize?.L ?? 8,
             stockXL: v.stockBySize?.XL ?? 4,
+            stockXXL: v.stockBySize?.XXL ?? 2,
           }))
         );
       }
@@ -141,6 +144,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           stockM: 12,
           stockL: 8,
           stockXL: 4,
+          stockXXL: 2,
         },
       ]);
     }
@@ -176,6 +180,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         stockM: 12,
         stockL: 8,
         stockXL: 4,
+        stockXXL: 2,
       },
     ]);
   };
@@ -214,7 +219,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         v.stockS >= 0 &&
         v.stockM >= 0 &&
         v.stockL >= 0 &&
-        v.stockXL >= 0
+        v.stockXL >= 0 &&
+        v.stockXXL >= 0
     );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -283,6 +289,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               { size: "M", quantity: Number(v.stockM), lowStockThreshold: 3 },
               { size: "L", quantity: Number(v.stockL), lowStockThreshold: 3 },
               { size: "XL", quantity: Number(v.stockXL), lowStockThreshold: 3 },
+              { size: "XXL", quantity: Number(v.stockXXL), lowStockThreshold: 3 },
             ],
           })),
         };
@@ -303,12 +310,17 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="product-modal-title"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+    >
       <div className="bg-white rounded-2xl border border-sandstone shadow-luxury max-w-3xl w-full my-8 overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between p-5 bg-ivory border-b border-sandstone shrink-0">
           <div>
-            <h3 className="font-serif text-xl font-normal text-obsidian">
+            <h3 id="product-modal-title" className="font-serif text-xl font-normal text-obsidian">
               {isEditing ? `Edit Garment: ${product?.name}` : "Create New Catalog Garment"}
             </h3>
             <p className="text-xs text-ink-600 mt-0.5">
@@ -317,6 +329,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close dialog"
             className="p-1.5 text-ink-500 hover:text-obsidian hover:bg-sandstone/30 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
@@ -339,10 +352,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-semibold text-ink-700 mb-1">
+                <label htmlFor="product-name" className="block font-semibold text-ink-700 mb-1">
                   Product Name <span className="text-red-500">*</span>
                 </label>
                 <input
+                  id="product-name"
                   type="text"
                   value={name}
                   onChange={(e) => handleNameChange(e.target.value)}
@@ -655,7 +669,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <span className="block font-semibold text-ink-700 mb-1.5">
                         Initial Stock Allocation (Quantity ≥ 0, default threshold: 3)
                       </span>
-                      <div className="grid grid-cols-4 gap-3 bg-white p-2.5 rounded-lg border border-sandstone/80">
+                      <div className="grid grid-cols-5 gap-3 bg-white p-2.5 rounded-lg border border-sandstone/80">
                         <div>
                           <label className="block text-[10px] uppercase font-bold text-ink-600 mb-0.5">Size S</label>
                           <input
@@ -693,6 +707,16 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             min={0}
                             value={v.stockXL}
                             onChange={(e) => handleVariantChange(idx, "stockXL", Number(e.target.value))}
+                            className="w-full px-2 py-1 bg-ivory border border-sandstone rounded font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-ink-600 mb-0.5">Size XXL</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={v.stockXXL}
+                            onChange={(e) => handleVariantChange(idx, "stockXXL", Number(e.target.value))}
                             className="w-full px-2 py-1 bg-ivory border border-sandstone rounded font-bold"
                           />
                         </div>

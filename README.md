@@ -33,11 +33,11 @@ ateevibes-backend/
 │   └── admin/                # Ateevibes Command Center (React 18 + Vite + Tailwind CSS)
 │       ├── public/brand/     # High-resolution brand logo & assets
 │       ├── src/
-│       │   ├── api/          # TanStack Query hooks & Axios client
+│       │   ├── api/          # TanStack Query hooks & Fetch client
 │       │   ├── components/   # Modern luxury UI (Revenue charts, status badges, modal dialogs)
 │       │   ├── pages/        # Login, Overview, Products, Inventory, Orders,
 │       │   │                 # Collections, Customers, Support Desk, Settings
-│       │   └── store/        # Zustand authentication & session management
+│       │   └── store/        # React Context authentication & session management
 │       └── tailwind.config.js# Custom Ateevibes luxury color tokens & typography
 │
 ├── packages/
@@ -117,7 +117,7 @@ npm --workspace=apps/api run prisma:generate
 npm --workspace=apps/api run prisma:migrate
 
 # Seed demo categories, products, inventory, and settings
-npm --workspace=apps/api run seed
+npm --workspace=apps/api run prisma:seed
 
 # Bootstrap initial super-admin account (reads ADMIN_EMAIL and ADMIN_PASSWORD from .env)
 npm --workspace=apps/api run bootstrap:admin

@@ -15,6 +15,7 @@ export const SettingsPage: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('PRODUCT_MANAGER');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
 
   const fetchStaffAndLogs = () => {
     setIsLoading(true);
@@ -36,6 +37,7 @@ export const SettingsPage: React.FC = () => {
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setStaffError(null);
     try {
       await apiClient('admin/users', {
         method: 'POST',
@@ -52,7 +54,7 @@ export const SettingsPage: React.FC = () => {
       setNewPassword('');
       fetchStaffAndLogs();
     } catch (err: any) {
-      alert(`Error creating staff: ${err.message}`);
+      setStaffError(err.message || 'Error creating staff.');
     } finally {
       setIsSubmitting(false);
     }
@@ -153,20 +155,40 @@ export const SettingsPage: React.FC = () => {
 
       {/* Add Staff Modal */}
       {isAddStaffOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-staff-modal-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <form onSubmit={handleCreateStaff} className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-md w-full space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-sandstone">
-              <h3 className="font-serif text-xl font-normal text-obsidian">Add Authorized Staff</h3>
-              <button type="button" onClick={() => setIsAddStaffOpen(false)} className="p-1 text-ink-500 hover:text-obsidian rounded">
+              <h3 id="add-staff-modal-title" className="font-serif text-xl font-normal text-obsidian">Add Authorized Staff</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddStaffOpen(false);
+                  setStaffError(null);
+                }}
+                className="p-1 text-ink-500 hover:text-obsidian rounded"
+                aria-label="Close dialog"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {staffError && (
+              <div className="p-3 bg-red-50 text-red-800 text-xs rounded-lg border border-red-200" role="alert">
+                {staffError}
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="staff-name" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 Full Name
               </label>
               <input
+                id="staff-name"
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -176,10 +198,11 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="staff-email" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 Email Address
               </label>
               <input
+                id="staff-email"
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
@@ -189,10 +212,11 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="staff-password" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 Temporary Password
               </label>
               <input
+                id="staff-password"
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -203,10 +227,11 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="staff-role" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 Assigned Role
               </label>
               <select
+                id="staff-role"
                 value={newRole}
                 onChange={(e) => setNewRole(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-ivory border border-sandstone rounded-lg focus:outline-none focus:border-gold"
@@ -223,7 +248,10 @@ export const SettingsPage: React.FC = () => {
             <div className="flex justify-end gap-2 pt-3 border-t border-sandstone">
               <button
                 type="button"
-                onClick={() => setIsAddStaffOpen(false)}
+                onClick={() => {
+                  setIsAddStaffOpen(false);
+                  setStaffError(null);
+                }}
                 className="px-4 py-2 text-xs font-semibold text-ink-700 hover:bg-sandstone/30 rounded-lg"
               >
                 Cancel

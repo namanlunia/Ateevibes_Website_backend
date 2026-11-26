@@ -16,6 +16,8 @@ export const OrdersPage: React.FC = () => {
   const [courier, setCourier] = useState('Delhivery Express');
   const [trackingNumber, setTrackingNumber] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const fetchOrders = () => {
     setIsLoading(true);
@@ -36,6 +38,7 @@ export const OrdersPage: React.FC = () => {
 
   const handleUpdateStatus = async (orderId: string, newStatus: string, note?: string) => {
     setIsUpdating(true);
+    setStatusError(null);
     try {
       await apiClient(`orders/admin/${orderId}/status`, {
         method: 'PUT',
@@ -47,7 +50,7 @@ export const OrdersPage: React.FC = () => {
         setSelectedOrder(refreshed);
       }
     } catch (err: any) {
-      alert(`Status update failed: ${err.message}`);
+      setStatusError(err.message || 'Status update failed.');
     } finally {
       setIsUpdating(false);
     }
@@ -56,6 +59,7 @@ export const OrdersPage: React.FC = () => {
   const handleCreateShipment = async () => {
     if (!selectedOrder || !trackingNumber.trim()) return;
     setIsUpdating(true);
+    setStatusError(null);
     try {
       await apiClient('shipments', {
         method: 'POST',
@@ -71,7 +75,7 @@ export const OrdersPage: React.FC = () => {
       const refreshed = await apiClient<Order>(`orders/${selectedOrder.id}`);
       setSelectedOrder(refreshed);
     } catch (err: any) {
-      alert(`Dispatch error: ${err.message}`);
+      setStatusError(err.message || 'Dispatch error.');
     } finally {
       setIsUpdating(false);
     }
@@ -202,7 +206,12 @@ export const OrdersPage: React.FC = () => {
 
       {/* Order Detail Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="order-detail-modal-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-6">
             {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-sandstone">
@@ -210,15 +219,26 @@ export const OrdersPage: React.FC = () => {
                 <span className="text-[10px] font-bold uppercase tracking-widest text-gold block">
                   Order Management
                 </span>
-                <h3 className="font-serif text-2xl font-normal text-obsidian">{selectedOrder.id}</h3>
+                <h3 id="order-detail-modal-title" className="font-serif text-2xl font-normal text-obsidian">{selectedOrder.id}</h3>
               </div>
               <button
-                onClick={() => setSelectedOrder(null)}
+                onClick={() => {
+                  setSelectedOrder(null);
+                  setStatusError(null);
+                  setConfirmingCancel(false);
+                }}
                 className="p-1.5 text-ink-500 hover:text-obsidian rounded-lg hover:bg-sandstone/30"
+                aria-label="Close dialog"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {statusError && (
+              <div className="p-3 bg-red-50 text-red-800 text-xs rounded-lg border border-red-200" role="alert">
+                {statusError}
+              </div>
+            )}
 
             {/* Status & Actions Control Bar */}
             <div className="p-4 rounded-xl bg-ivory border border-sandstone flex flex-wrap items-center justify-between gap-3">
@@ -263,17 +283,36 @@ export const OrdersPage: React.FC = () => {
                 )}
 
                 {['placed', 'packed'].includes(selectedOrder.status) && (
-                  <button
-                    onClick={() => {
-                      if (confirm('Cancel this order? This will release reserved inventory back to available stock.')) {
-                        handleUpdateStatus(selectedOrder.id, 'cancelled', 'Customer cancellation');
-                      }
-                    }}
-                    disabled={isUpdating}
-                    className="px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg border border-red-200"
-                  >
-                    Cancel Order
-                  </button>
+                  confirmingCancel ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-red-700 font-medium">Cancel order?</span>
+                      <button
+                        onClick={() => {
+                          setConfirmingCancel(false);
+                          handleUpdateStatus(selectedOrder.id, 'cancelled', 'Customer cancellation');
+                        }}
+                        disabled={isUpdating}
+                        className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg"
+                      >
+                        Yes, Cancel
+                      </button>
+                      <button
+                        onClick={() => setConfirmingCancel(false)}
+                        disabled={isUpdating}
+                        className="px-2 py-1 text-xs font-semibold text-ink-600 hover:bg-sandstone/30 rounded-lg"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmingCancel(true)}
+                      disabled={isUpdating}
+                      className="px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg border border-red-200"
+                    >
+                      Cancel Order
+                    </button>
+                  )
                 )}
               </div>
             </div>
@@ -369,20 +408,39 @@ export const OrdersPage: React.FC = () => {
 
       {/* Dispatch Shipment Modal */}
       {isShippingModalOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dispatch-shipment-modal-title"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-md w-full space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-sandstone">
-              <h3 className="font-serif text-xl font-normal text-obsidian">Dispatch Courier Shipment</h3>
-              <button onClick={() => setIsShippingModalOpen(false)} className="p-1 text-ink-500 hover:text-obsidian rounded">
+              <h3 id="dispatch-shipment-modal-title" className="font-serif text-xl font-normal text-obsidian">Dispatch Courier Shipment</h3>
+              <button
+                onClick={() => {
+                  setIsShippingModalOpen(false);
+                  setStatusError(null);
+                }}
+                className="p-1 text-ink-500 hover:text-obsidian rounded"
+                aria-label="Close dialog"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {statusError && (
+              <div className="p-3 bg-red-50 text-red-800 text-xs rounded-lg border border-red-200" role="alert">
+                {statusError}
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="courier-carrier" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 Courier Carrier
               </label>
               <select
+                id="courier-carrier"
                 value={courier}
                 onChange={(e) => setCourier(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-ivory border border-sandstone rounded-lg focus:outline-none focus:border-gold"
@@ -395,10 +453,11 @@ export const OrdersPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
+              <label htmlFor="tracking-number" className="block text-xs font-semibold uppercase tracking-wider text-ink-700 mb-1">
                 AWB / Tracking Number
               </label>
               <input
+                id="tracking-number"
                 type="text"
                 value={trackingNumber}
                 onChange={(e) => setTrackingNumber(e.target.value)}
@@ -409,7 +468,10 @@ export const OrdersPage: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-3 border-t border-sandstone">
               <button
-                onClick={() => setIsShippingModalOpen(false)}
+                onClick={() => {
+                  setIsShippingModalOpen(false);
+                  setStatusError(null);
+                }}
                 className="px-4 py-2 text-xs font-semibold text-ink-700 hover:bg-sandstone/30 rounded-lg"
               >
                 Cancel

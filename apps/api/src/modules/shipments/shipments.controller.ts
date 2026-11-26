@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Param, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ShipmentsService } from './shipments.service';
+import { CreateShipmentDto, AddShipmentEventDto } from './dto/create-shipment.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -24,16 +25,7 @@ export class ShipmentsController {
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create shipment record with AWB tracking number' })
-  async createShipment(
-    @Body()
-    body: {
-      orderId: string;
-      courier: string;
-      trackingNumber: string;
-      estimatedDelivery?: string;
-      notes?: string;
-    },
-  ) {
+  async createShipment(@Body() body: CreateShipmentDto) {
     return this.shipmentsService.createShipment(body);
   }
 
@@ -44,7 +36,7 @@ export class ShipmentsController {
   @ApiOperation({ summary: 'Add carrier delivery milestone event' })
   async addEvent(
     @Param('id') id: string,
-    @Body() body: { status: string; location?: string; notes?: string },
+    @Body() body: AddShipmentEventDto,
   ) {
     return this.shipmentsService.addEvent(id, body);
   }

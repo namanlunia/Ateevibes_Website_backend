@@ -1,0 +1,37 @@
+import { IsBoolean, IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { Role } from '@ateevibes/shared';
+
+export class CreateStaffDto {
+  @ApiProperty({ example: 'staff@ateevibes.com' })
+  @IsEmail({}, { message: 'A valid staff email address is required' })
+  @IsNotEmpty()
+  email!: string;
+
+  @ApiProperty({ example: 'Priya Mehta' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiProperty({ example: 'StrongP@ssw0rd' })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(8, { message: 'Password must be at least 8 characters' })
+  password!: string;
+
+  @ApiProperty({ enum: Role, example: Role.SUPPORT_STAFF })
+  @IsEnum(Role, { message: 'Valid staff role is required' })
+  @IsNotEmpty()
+  role!: Role;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+}
+
+export class UpdateStaffStatusDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isActive!: boolean;
+}

@@ -2,6 +2,7 @@ import { Controller, Get, Post, Param, Body, Query, UseGuards } from '@nestjs/co
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { SupportService } from './support.service';
+import { CreateTicketDto } from './dto/create-ticket.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -18,18 +19,7 @@ export class SupportController {
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('tickets')
   @ApiOperation({ summary: 'Submit a new customer support ticket' })
-  async createTicket(
-    @Body()
-    body: {
-      customerName: string;
-      customerEmail: string;
-      customerPhone?: string;
-      orderId?: string;
-      category?: 'PAYMENT' | 'DELIVERY' | 'PRODUCT' | 'GENERAL';
-      subject: string;
-      message: string;
-    },
-  ) {
+  async createTicket(@Body() body: CreateTicketDto) {
     return this.supportService.createTicket(body);
   }
 

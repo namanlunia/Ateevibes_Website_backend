@@ -40,6 +40,10 @@ export class UsersService {
   async createStaff(data: { email: string; name: string; password: string; role: Role; phone?: string }) {
     if (!this.prisma.isConnected) throw new BadRequestException('Database connection required.');
 
+    if (!data.password || data.password.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters.');
+    }
+
     const cleanEmail = data.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email: cleanEmail } });
     if (existing) throw new ConflictException(`User with email '${cleanEmail}' already exists.`);

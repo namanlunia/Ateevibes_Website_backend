@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -26,11 +26,16 @@ export class SupportService {
       };
     }
 
+    const cleanEmail = (data.customerEmail || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new BadRequestException('A valid customer email is required.');
+    }
+
     return this.prisma.supportTicket.create({
       data: {
         ticketNumber,
         customerName: data.customerName,
-        customerEmail: data.customerEmail.toLowerCase(),
+        customerEmail: cleanEmail,
         customerPhone: data.customerPhone,
         orderId: data.orderId,
         category: (data.category as any) || 'GENERAL',

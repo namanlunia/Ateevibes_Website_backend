@@ -78,10 +78,11 @@ export class AnalyticsService {
       }
 
       // Restrict revenue calculation to paid, non-cancelled/refunded orders
+      const statusStr = String(group.status);
       const isEligibleRevenue =
         group.paymentStatus === "paid" &&
-        group.status !== "cancelled" &&
-        group.status !== "refunded";
+        statusStr !== "cancelled" &&
+        statusStr !== "refunded";
 
       if (isEligibleRevenue) {
         netRevenue += Number(group._sum.grandTotal || 0);

@@ -73,4 +73,48 @@ describe('OrdersService Lifecycle Tests', () => {
     await ordersService.updateStatus('ATV-2026-CANCEL', OrderStatus.CANCELLED);
     expect(releasedOrderId).toBe('ATV-2026-CANCEL');
   });
+
+  it('creates Refund row, sets paymentStatus refunded, and restocks committed stock when cancelling a paid prepaid order', async () => {
+    const refunds: any[] = [];
+    let restockedOrderId: string | null = null;
+    let updatedData: any = null;
+
+    mockPrisma.order.findUnique = async () => ({
+      id: 'ATV-2026-PAID-CANCEL',
+      status: 'packed',
+      paymentMethod: 'upi',
+      paymentStatus: 'paid',
+      grandTotal: 1599,
+      notes: '',
+    });
+    mockPrisma.order.update = async ({ data }: any) => {
+      updatedData = data;
+      return { id: 'ATV-2026-PAID-CANCEL', ...data };
+    };
+    mockPrisma.refund = {
+      create: async ({ data }: any) => {
+        refunds.push(data);
+        return data;
+      },
+    };
+    mockPrisma.payment = {
+      updateMany: async () => ({ count: 1 }),
+    };
+    mockInventoryService.restockCommittedOrder = async (orderId: string) => {
+      restockedOrderId = orderId;
+    };
+
+    const res = await ordersService.updateStatus(
+      'ATV-2026-PAID-CANCEL',
+      OrderStatus.CANCELLED,
+      'Customer cancelled before dispatch',
+    );
+
+    expect(restockedOrderId).toBe('ATV-2026-PAID-CANCEL');
+    expect(refunds.length).toBe(1);
+    expect(refunds[0].amount).toBe(1599);
+    expect(refunds[0].status).toBe('PROCESSED');
+    expect(updatedData.paymentStatus).toBe('refunded');
+    expect(res.paymentStatus).toBe('refunded');
+  });
 });

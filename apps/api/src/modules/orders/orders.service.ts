@@ -318,15 +318,41 @@ export class OrdersService {
       );
     }
 
-    // If cancelled, release reserved stock
+    // If cancelled, release reserved stock (or restock & record refund if paid prepaid)
+    let nextPaymentStatus = order.paymentStatus;
     if (newStatus === 'cancelled') {
       await this.inventoryService.releaseReservation(order.id);
+      if (order.paymentMethod !== 'cod' && order.paymentStatus === 'paid') {
+        if (typeof this.inventoryService.restockCommittedOrder === 'function') {
+          await this.inventoryService.restockCommittedOrder(order.id);
+        }
+        if (typeof this.prisma?.refund?.create === 'function') {
+          await this.prisma.refund.create({
+            data: {
+              orderId: order.id,
+              amount: Number(order.grandTotal),
+              reason: note || 'Refund issued upon cancellation of paid prepaid order',
+              status: 'PROCESSED',
+            },
+          });
+        }
+        if (typeof this.prisma?.payment?.updateMany === 'function') {
+          await this.prisma.payment.updateMany({
+            where: { orderId: order.id },
+            data: { status: 'refunded' },
+          });
+        }
+        nextPaymentStatus = 'refunded';
+      }
     }
 
     const updated = await this.prisma.order.update({
       where: { id },
       data: {
         status: newStatus as any,
+        ...(nextPaymentStatus && nextPaymentStatus !== order.paymentStatus
+          ? { paymentStatus: nextPaymentStatus }
+          : {}),
         notes: note ? `${order.notes ? order.notes + '\n' : ''}[${new Date().toISOString()}] ${note}` : order.notes,
       },
       include: {

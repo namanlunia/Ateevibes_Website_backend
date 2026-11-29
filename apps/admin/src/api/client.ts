@@ -12,9 +12,59 @@ export class ApiError extends Error {
   }
 }
 
+let refreshPromise: Promise<boolean> | null = null;
+
+function clearAdminSession() {
+  localStorage.removeItem('atv_admin_access_token');
+  localStorage.removeItem('atv_admin_refresh_token');
+  localStorage.removeItem('atv_admin_user');
+}
+
+async function attemptAdminTokenRefresh(): Promise<boolean> {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const refreshToken = localStorage.getItem('atv_admin_refresh_token');
+    if (!refreshToken) return false;
+
+    const url = `${API_BASE_URL.replace(/\/$/, '')}/auth/refresh`;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!res.ok) {
+        clearAdminSession();
+        return false;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (data?.accessToken) {
+        localStorage.setItem('atv_admin_access_token', data.accessToken);
+        if (data.refreshToken) {
+          localStorage.setItem('atv_admin_refresh_token', data.refreshToken);
+        }
+        return true;
+      }
+
+      clearAdminSession();
+      return false;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
 export async function apiClient<T = any>(
   endpoint: string,
   options: RequestInit = {},
+  isRetry = false,
 ): Promise<T> {
   const token = localStorage.getItem('atv_admin_access_token');
 
@@ -36,8 +86,10 @@ export async function apiClient<T = any>(
     });
 
     if (res.status === 401 && !endpoint.includes('auth/')) {
-      localStorage.removeItem('atv_admin_access_token');
-      localStorage.removeItem('atv_admin_user');
+      if (!isRetry && (await attemptAdminTokenRefresh())) {
+        return apiClient<T>(endpoint, options, true);
+      }
+      clearAdminSession();
       window.location.href = '/login';
       throw new ApiError('Session expired. Please log in again.', 401);
     }

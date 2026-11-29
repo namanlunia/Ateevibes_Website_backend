@@ -40,6 +40,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .catch(() => {
         // Token invalid
         localStorage.removeItem('atv_admin_access_token');
+        localStorage.removeItem('atv_admin_refresh_token');
         localStorage.removeItem('atv_admin_user');
         setUser(null);
       })

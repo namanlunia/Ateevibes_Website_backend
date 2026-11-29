@@ -1,35 +1,44 @@
-import React, { useState, useEffect } from 'react';
-import { Search, Users, Mail, Phone, MapPin, ShoppingBag, Eye, X } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Search, Eye, X } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { Customer } from '../types';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDialogModal } from '../hooks/useDialogModal';
 
 export const CustomersPage: React.FC = () => {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
-  const fetchCustomers = () => {
+  const customerModalRef = useDialogModal<HTMLDivElement>(Boolean(selectedCustomer), () =>
+    setSelectedCustomer(null),
+  );
+
+  const fetchCustomers = useCallback(() => {
     setIsLoading(true);
     const params = new URLSearchParams();
-    if (search) params.append('search', search);
+    if (debouncedSearch) params.append('search', debouncedSearch);
 
     apiClient<{ items: Customer[] }>(`admin/customers?${params.toString()}`)
       .then((res) => setCustomers(res.items || []))
-      .catch((err) => console.error('Failed to load customers:', err))
+      .catch((err: any) => setDetailError(err.message || 'Failed to load customers.'))
       .finally(() => setIsLoading(false));
-  };
+  }, [debouncedSearch]);
 
   useEffect(() => {
     fetchCustomers();
-  }, [search]);
+  }, [fetchCustomers]);
 
   const handleViewCustomer = async (id: string) => {
+    setDetailError(null);
     try {
       const details = await apiClient(`admin/customers/${id}`);
       setSelectedCustomer(details);
     } catch (err: any) {
-      alert(`Customer detail error: ${err.message}`);
+      setDetailError(`Customer detail error: ${err.message}`);
     }
   };
 
@@ -62,6 +71,11 @@ export const CustomersPage: React.FC = () => {
       </div>
 
       {/* Table */}
+      {detailError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {detailError}
+        </div>
+      )}
       <div className="rounded-xl bg-white border border-sandstone shadow-subtle overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -123,11 +137,21 @@ export const CustomersPage: React.FC = () => {
 
       {/* Detail Modal */}
       {selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          ref={customerModalRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="customer-profile-modal-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-lg w-full max-h-[85vh] overflow-y-auto space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-sandstone">
-              <h3 className="font-serif text-xl font-normal text-obsidian">Customer Profile</h3>
-              <button onClick={() => setSelectedCustomer(null)} className="p-1 text-ink-500 hover:text-obsidian rounded">
+              <h3 id="customer-profile-modal-title" className="font-serif text-xl font-normal text-obsidian">Customer Profile</h3>
+              <button
+                onClick={() => setSelectedCustomer(null)}
+                aria-label="Close dialog"
+                className="p-1 text-ink-500 hover:text-obsidian rounded"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>

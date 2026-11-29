@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Search, Edit, Archive, Plus } from "lucide-react";
 import { apiClient } from "../api/client";
 import { Product } from "../types";
 import { ProductFormModal } from "../components/products/ProductFormModal";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useDialogModal } from "../hooks/useDialogModal";
 
 interface CategoryOption {
   id: string;
@@ -23,7 +25,15 @@ export const ProductsPage: React.FC = () => {
   const [categories, setCategories] = useState<CategoryOption[]>(FALLBACK_CATEGORIES);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [selectedCategory, setSelectedCategory] = useState("");
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
+
+  const archiveModalRef = useDialogModal<HTMLDivElement>(Boolean(archiveTarget), () => {
+    if (!isArchiving) setArchiveTarget(null);
+  });
 
   // Product Form Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -43,22 +53,23 @@ export const ProductsPage: React.FC = () => {
       });
   }, []);
 
-  const fetchProducts = () => {
+  const fetchProducts = useCallback(() => {
     setIsLoading(true);
+    setPageError(null);
     const params = new URLSearchParams();
-    if (search) params.append("search", search);
+    if (debouncedSearch) params.append("search", debouncedSearch);
     if (selectedCategory) params.append("category", selectedCategory);
     params.append("limit", "50");
 
     apiClient<{ items: Product[] }>(`products?${params.toString()}`)
       .then((res) => setProducts(res.items || []))
-      .catch((err) => console.error("Failed to fetch products:", err))
+      .catch((err: any) => setPageError(err.message || "Failed to fetch products."))
       .finally(() => setIsLoading(false));
-  };
+  }, [debouncedSearch, selectedCategory]);
 
   useEffect(() => {
     fetchProducts();
-  }, [search, selectedCategory]);
+  }, [fetchProducts]);
 
   const handleOpenCreate = () => {
     setEditingProduct(null);
@@ -70,18 +81,19 @@ export const ProductsPage: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleArchive = async (id: string, name: string) => {
-    if (
-      !confirm(
-        `Are you sure you want to safely archive "${name}"? Historical orders will be preserved.`,
-      )
-    )
-      return;
+  const handleArchiveConfirm = async () => {
+    if (!archiveTarget) return;
+    setIsArchiving(true);
+    setPageError(null);
     try {
-      await apiClient(`products/${id}`, { method: "DELETE" });
+      await apiClient(`products/${archiveTarget.id}`, { method: "DELETE" });
+      setArchiveTarget(null);
       fetchProducts();
     } catch (err: any) {
-      alert(`Archive failed: ${err.message}`);
+      setPageError(`Archive failed: ${err.message}`);
+      setArchiveTarget(null);
+    } finally {
+      setIsArchiving(false);
     }
   };
 
@@ -103,6 +115,11 @@ export const ProductsPage: React.FC = () => {
       </div>
 
       {/* Toolbar */}
+      {pageError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {pageError}
+        </div>
+      )}
       <div className="p-4 rounded-xl bg-white border border-sandstone shadow-subtle flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto">
           {/* Search */}
@@ -230,7 +247,7 @@ export const ProductsPage: React.FC = () => {
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => handleArchive(p.id, p.name)}
+                            onClick={() => setArchiveTarget({ id: p.id, name: p.name })}
                             aria-label={`Archive ${p.name}`}
                             className="p-1.5 text-ink-600 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
                           >
@@ -255,6 +272,43 @@ export const ProductsPage: React.FC = () => {
         product={editingProduct}
         categories={categories}
       />
+
+      {archiveTarget && (
+        <div
+          ref={archiveModalRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="archive-product-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-md w-full space-y-4">
+            <h3 id="archive-product-title" className="font-serif text-xl font-normal text-obsidian">
+              Archive Product
+            </h3>
+            <p className="text-xs text-ink-600 leading-relaxed">
+              Archive <strong className="text-obsidian">{archiveTarget.name}</strong>? Historical order snapshots will remain intact.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setArchiveTarget(null)}
+                disabled={isArchiving}
+                className="px-4 py-2 text-xs font-semibold text-ink-700 hover:bg-sandstone/30 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleArchiveConfirm}
+                disabled={isArchiving}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50"
+              >
+                {isArchiving ? "Archiving..." : "Archive Product"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

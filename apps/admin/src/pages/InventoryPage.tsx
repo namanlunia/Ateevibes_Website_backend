@@ -1,14 +1,17 @@
 import { ReceiveStockModal } from "../components/inventory/ReceiveStockModal";
-import React, { useState, useEffect } from 'react';
-import { Search, Boxes, AlertTriangle, ArrowUpDown, History, Plus, Minus, X, Check } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Search, ArrowUpDown, Plus, X, Check } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { InventoryLevel, InventoryMovement } from '../types';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDialogModal } from '../hooks/useDialogModal';
 
 export const InventoryPage: React.FC = () => {
   const [levels, setLevels] = useState<InventoryLevel[]>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [activeTab, setActiveTab] = useState<'levels' | 'movements'>('levels');
   const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
@@ -19,11 +22,19 @@ export const InventoryPage: React.FC = () => {
   const [adjustType, setAdjustType] = useState<string>('ADJUSTMENT');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
 
-  const fetchInventory = () => {
+  const adjustModalRef = useDialogModal<HTMLDivElement>(Boolean(selectedStock), () => {
+    if (!isSubmitting) {
+      setSelectedStock(null);
+      setAdjustError(null);
+    }
+  });
+
+  const fetchInventory = useCallback(() => {
     setIsLoading(true);
     const params = new URLSearchParams();
-    if (search) params.append('search', search);
+    if (debouncedSearch) params.append('search', debouncedSearch);
     if (lowStockOnly) params.append('lowStockOnly', 'true');
 
     Promise.all([
@@ -37,22 +48,24 @@ export const InventoryPage: React.FC = () => {
       })
       .catch((err) => console.error('Failed to load inventory data:', err))
       .finally(() => setIsLoading(false));
-  };
+  }, [debouncedSearch, lowStockOnly]);
 
   useEffect(() => {
     fetchInventory();
-  }, [search, lowStockOnly]);
+  }, [fetchInventory]);
 
   const handleOpenAdjust = (item: InventoryLevel) => {
     setSelectedStock(item);
     setQuantityChange(0);
     setAdjustType('ADJUSTMENT');
     setNotes('');
+    setAdjustError(null);
   };
 
   const handleSaveAdjust = async () => {
     if (!selectedStock || quantityChange === 0) return;
     setIsSubmitting(true);
+    setAdjustError(null);
     try {
       await apiClient('admin/inventory/adjust', {
         method: 'POST',
@@ -67,7 +80,7 @@ export const InventoryPage: React.FC = () => {
       setSelectedStock(null);
       fetchInventory();
     } catch (err: any) {
-      alert(`Adjustment error: ${err.message}`);
+      setAdjustError(err.message || 'Stock adjustment failed.');
     } finally {
       setIsSubmitting(false);
     }
@@ -297,14 +310,33 @@ export const InventoryPage: React.FC = () => {
 
       {/* Adjust Modal */}
       {selectedStock && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          ref={adjustModalRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="stock-reconciliation-title"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-md w-full space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-sandstone">
-              <h3 className="font-serif text-xl font-normal text-obsidian">Stock Reconciliation</h3>
-              <button onClick={() => setSelectedStock(null)} className="p-1 text-ink-500 hover:text-obsidian rounded">
+              <h3 id="stock-reconciliation-title" className="font-serif text-xl font-normal text-obsidian">Stock Reconciliation</h3>
+              <button
+                onClick={() => {
+                  setSelectedStock(null);
+                  setAdjustError(null);
+                }}
+                aria-label="Close dialog"
+                className="p-1 text-ink-500 hover:text-obsidian rounded"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {adjustError && (
+              <div role="alert" className="p-3 bg-red-50 text-red-800 text-xs rounded-lg border border-red-200">
+                {adjustError}
+              </div>
+            )}
 
             <div>
               <p className="text-sm font-semibold text-obsidian">{selectedStock.productName}</p>

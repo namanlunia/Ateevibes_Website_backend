@@ -1,11 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, ShieldCheck, UserPlus, Key, User, History, Check, X } from 'lucide-react';
+import { Settings, ShieldCheck, UserPlus, History, Check, X } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { AdminUser } from '../types';
+import { useDialogModal } from '../hooks/useDialogModal';
+
+interface StoreSettingsPayload {
+  storeName?: string;
+  ateOrigin?: string;
+  freeShippingThreshold?: number;
+  standardShippingFee?: number;
+  codFee?: number;
+  returnPolicy?: string;
+}
 
 export const SettingsPage: React.FC = () => {
   const [staff, setStaff] = useState<AdminUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [storeSettings, setStoreSettings] = useState<StoreSettingsPayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // New staff modal
@@ -17,15 +28,22 @@ export const SettingsPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [staffError, setStaffError] = useState<string | null>(null);
 
+  const addStaffModalRef = useDialogModal<HTMLDivElement>(isAddStaffOpen, () => {
+    setIsAddStaffOpen(false);
+    setStaffError(null);
+  });
+
   const fetchStaffAndLogs = () => {
     setIsLoading(true);
     Promise.all([
       apiClient<AdminUser[]>('admin/users').catch(() => []),
       apiClient<any[]>('settings/admin/audit-logs').catch(() => []),
+      apiClient<StoreSettingsPayload>('settings/admin').catch(() => null),
     ])
-      .then(([staffData, logsData]) => {
+      .then(([staffData, logsData, settingsData]) => {
         setStaff(staffData || []);
         setAuditLogs(logsData || []);
+        setStoreSettings(settingsData);
       })
       .finally(() => setIsLoading(false));
   };
@@ -78,28 +96,31 @@ export const SettingsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           <div className="p-3 bg-ivory rounded-lg border border-sandstone">
             <span className="text-[10px] uppercase font-bold text-ink-500 block">Brand & Label</span>
-            <span className="font-semibold text-obsidian text-sm">Ateevibes Apparels</span>
+            <span className="font-semibold text-obsidian text-sm">{storeSettings?.storeName || 'Ateevibes'} Apparels</span>
           </div>
 
           <div className="p-3 bg-ivory rounded-lg border border-sandstone">
             <span className="text-[10px] uppercase font-bold text-ink-500 block">Ateevibes Origin</span>
-            <span className="font-semibold text-obsidian text-sm">Mumbai, Maharashtra, India</span>
+            <span className="font-semibold text-obsidian text-sm">{storeSettings?.ateOrigin || 'Mumbai, Maharashtra, India'}</span>
           </div>
 
           <div className="p-3 bg-ivory rounded-lg border border-sandstone">
             <span className="text-[10px] uppercase font-bold text-ink-500 block">Free Shipping Threshold</span>
-            <span className="font-semibold text-obsidian text-sm">₹1,499 (Flat ₹79 otherwise)</span>
+            <span className="font-semibold text-obsidian text-sm">
+              ₹{Number(storeSettings?.freeShippingThreshold ?? 1499).toLocaleString('en-IN')} (Flat ₹{storeSettings?.standardShippingFee ?? 79} otherwise)
+            </span>
           </div>
 
           <div className="p-3 bg-ivory rounded-lg border border-sandstone">
             <span className="text-[10px] uppercase font-bold text-ink-500 block">COD Handling Fee</span>
-            <span className="font-semibold text-obsidian text-sm">₹49 (Across 25,000+ PIN Codes)</span>
+            <span className="font-semibold text-obsidian text-sm">₹{storeSettings?.codFee ?? 49} (Across 25,000+ PIN Codes)</span>
           </div>
 
           <div className="p-3 bg-ivory rounded-lg border border-sandstone sm:col-span-2">
             <span className="text-[10px] uppercase font-bold text-ink-500 block">Return & Exchange Policy Rule</span>
             <span className="font-semibold text-obsidian text-xs">
-              Returns within 24 hours (defective, damaged, incorrect, undelivered) for 50-day store credit coupon. Size-only exchanges within 48 hours (₹250 fee, max 1 per order, subject to stock). Sale items final.
+              {storeSettings?.returnPolicy ||
+                'Returns accepted within 24 hours of delivery for defective, damaged, incorrect, or undelivered items (refunded as store credit coupon valid for 50 days). Size-only exchanges within 48 hours for ₹250 fee (max 1 per order, subject to stock). Sale items final.'}
             </span>
           </div>
         </div>
@@ -142,9 +163,15 @@ export const SettingsPage: React.FC = () => {
                     </span>
                   </td>
                   <td className="py-3 pr-3 text-right">
-                    <span className="text-[10px] font-bold uppercase text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      Active
-                    </span>
+                    {s.isActive !== false ? (
+                      <span className="text-[10px] font-bold uppercase text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        Active
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold uppercase text-red-800 bg-red-50 px-2 py-0.5 rounded border border-red-200">
+                        Inactive
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -156,6 +183,7 @@ export const SettingsPage: React.FC = () => {
       {/* Add Staff Modal */}
       {isAddStaffOpen && (
         <div
+          ref={addStaffModalRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-staff-modal-title"

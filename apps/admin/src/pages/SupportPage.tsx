@@ -10,6 +10,7 @@ export const SupportPage: React.FC = () => {
   const [replyMessage, setReplyMessage] = useState('');
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const fetchTickets = () => {
     setIsLoading(true);
@@ -27,6 +28,7 @@ export const SupportPage: React.FC = () => {
   }, []);
 
   const handleOpenTicket = async (ticket: SupportTicket) => {
+    setReplyError(null);
     try {
       const details = await apiClient<SupportTicket>(`support/admin/tickets/${ticket.id}`);
       setSelectedTicket(details);
@@ -38,6 +40,7 @@ export const SupportPage: React.FC = () => {
   const handleSendReply = async () => {
     if (!selectedTicket || !replyMessage.trim()) return;
     setIsSending(true);
+    setReplyError(null);
     try {
       await apiClient(`support/admin/tickets/${selectedTicket.id}/reply`, {
         method: 'POST',
@@ -52,7 +55,7 @@ export const SupportPage: React.FC = () => {
       setSelectedTicket(refreshed);
       fetchTickets();
     } catch (err: any) {
-      alert(`Reply error: ${err.message}`);
+      setReplyError(err.message || 'Reply failed.');
     } finally {
       setIsSending(false);
     }
@@ -166,6 +169,11 @@ export const SupportPage: React.FC = () => {
 
               {/* Reply Box */}
               <div className="p-4 border-t border-sandstone bg-ivory space-y-2.5">
+                {replyError && (
+                  <div role="alert" className="p-2.5 bg-red-50 text-red-800 text-xs rounded-lg border border-red-200">
+                    {replyError}
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <button

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { X, Plus, Trash2, Check, AlertCircle } from "lucide-react";
 import { apiClient } from "../../api/client";
 import { Product } from "../../types";
+import { useDialogModal } from "../../hooks/useDialogModal";
 
 interface CategoryOption {
   id: string;
@@ -41,6 +42,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   categories,
 }) => {
   const isEditing = Boolean(product && product.id);
+  const modalRef = useDialogModal<HTMLDivElement>(isOpen, onClose);
 
   // Form State
   const [name, setName] = useState("");
@@ -311,6 +313,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   return (
     <div
+      ref={modalRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="product-modal-title"

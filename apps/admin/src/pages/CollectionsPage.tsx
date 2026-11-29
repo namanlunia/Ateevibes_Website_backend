@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Sparkles, Eye, EyeOff, Save, Check, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Sparkles, Eye, EyeOff, Save, Check } from 'lucide-react';
 import { apiClient } from '../api/client';
 
 export const CollectionsPage: React.FC = () => {
@@ -24,6 +24,14 @@ export const CollectionsPage: React.FC = () => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     apiClient<{ hero?: any; sections?: any[] }>('homepage')
@@ -44,6 +52,7 @@ export const CollectionsPage: React.FC = () => {
   const handleSaveCMS = async () => {
     setIsSaving(true);
     setSaveSuccess(false);
+    setSaveError(null);
     try {
       await apiClient('homepage/sections/hero', {
         method: 'PUT',
@@ -54,9 +63,10 @@ export const CollectionsPage: React.FC = () => {
         }),
       });
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2500);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err: any) {
-      alert(`Save failed: ${err.message}`);
+      setSaveError(err.message || 'Save failed.');
     } finally {
       setIsSaving(false);
     }
@@ -64,6 +74,11 @@ export const CollectionsPage: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {saveError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {saveError}
+        </div>
+      )}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

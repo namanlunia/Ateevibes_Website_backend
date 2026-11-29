@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { X, Check, AlertCircle, PackagePlus } from "lucide-react";
 import { apiClient } from "../../api/client";
 import { Product } from "../../types";
+import { useDialogModal } from "../../hooks/useDialogModal";
 
 interface ReceiveStockModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export const ReceiveStockModal: React.FC<ReceiveStockModalProps> = ({
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modalRef = useDialogModal<HTMLDivElement>(isOpen, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -95,15 +97,21 @@ export const ReceiveStockModal: React.FC<ReceiveStockModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="receive-stock-modal-title"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+    >
       <div className="bg-white rounded-2xl border border-sandstone shadow-luxury p-6 max-w-md w-full space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-sandstone">
           <div className="flex items-center gap-2">
             <PackagePlus className="w-5 h-5 text-gold" />
-            <h3 className="font-serif text-xl font-normal text-obsidian">Receive Stock Shipment</h3>
+            <h3 id="receive-stock-modal-title" className="font-serif text-xl font-normal text-obsidian">Receive Stock Shipment</h3>
           </div>
-          <button onClick={onClose} className="p-1 text-ink-500 hover:text-obsidian rounded">
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="p-1 text-ink-500 hover:text-obsidian rounded">
             <X className="w-5 h-5" />
           </button>
         </div>

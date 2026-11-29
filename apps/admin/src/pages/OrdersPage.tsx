@@ -1,14 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { Search, ShoppingBag, Eye, Truck, CheckCircle2, XCircle, Package, ArrowRight, X } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Search, Truck, CheckCircle2, Package, X, Eye } from 'lucide-react';
 import { StatusBadge } from '../components/layout/StatusBadge';
 import { apiClient } from '../api/client';
 import { Order } from '../types';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDialogModal } from '../hooks/useDialogModal';
 
 export const OrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   // Dispatch shipment modal state
@@ -19,22 +22,35 @@ export const OrdersPage: React.FC = () => {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
-  const fetchOrders = () => {
+  const orderModalRef = useDialogModal<HTMLDivElement>(
+    Boolean(selectedOrder && !isShippingModalOpen),
+    () => {
+      setSelectedOrder(null);
+      setStatusError(null);
+      setConfirmingCancel(false);
+    },
+  );
+  const shippingModalRef = useDialogModal<HTMLDivElement>(isShippingModalOpen, () => {
+    setIsShippingModalOpen(false);
+    setStatusError(null);
+  });
+
+  const fetchOrders = useCallback(() => {
     setIsLoading(true);
     const params = new URLSearchParams();
     if (statusFilter) params.append('status', statusFilter);
-    if (search) params.append('search', search);
+    if (debouncedSearch) params.append('search', debouncedSearch);
     params.append('limit', '50');
 
     apiClient<{ items: Order[] }>(`orders/admin/all?${params.toString()}`)
       .then((res) => setOrders(res.items || []))
       .catch((err) => console.error('Failed to load orders:', err))
       .finally(() => setIsLoading(false));
-  };
+  }, [statusFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchOrders();
-  }, [statusFilter, search]);
+  }, [fetchOrders]);
 
   const handleUpdateStatus = async (orderId: string, newStatus: string, note?: string) => {
     setIsUpdating(true);
@@ -207,6 +223,7 @@ export const OrdersPage: React.FC = () => {
       {/* Order Detail Modal */}
       {selectedOrder && (
         <div
+          ref={orderModalRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="order-detail-modal-title"
@@ -409,6 +426,7 @@ export const OrdersPage: React.FC = () => {
       {/* Dispatch Shipment Modal */}
       {isShippingModalOpen && (
         <div
+          ref={shippingModalRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="dispatch-shipment-modal-title"

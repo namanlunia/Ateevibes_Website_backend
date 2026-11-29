@@ -24,7 +24,18 @@ describe('Order Access Control & Security Tests', () => {
       phone: '9876543210',
     },
     items: [],
-    payments: [],
+    payments: [
+      {
+        id: 'pay-a-1',
+        gateway: 'RAZORPAY',
+        amount: 1299,
+        currency: 'INR',
+        status: 'paid',
+        gatewayOrderId: 'order_rzp_secret_1',
+        gatewayPaymentId: 'pay_rzp_secret_1',
+        gatewaySignature: 'hmac_secret_sig_do_not_leak',
+      },
+    ],
     shipments: [],
     refunds: [],
   };
@@ -39,7 +50,18 @@ describe('Order Access Control & Security Tests', () => {
       phone: '9123456789',
     },
     items: [],
-    payments: [],
+    payments: [
+      {
+        id: 'pay-a-1',
+        gateway: 'RAZORPAY',
+        amount: 1299,
+        currency: 'INR',
+        status: 'paid',
+        gatewayOrderId: 'order_rzp_secret_1',
+        gatewayPaymentId: 'pay_rzp_secret_1',
+        gatewaySignature: 'hmac_secret_sig_do_not_leak',
+      },
+    ],
     shipments: [],
     refunds: [],
   };
@@ -197,5 +219,27 @@ describe('Order Access Control & Security Tests', () => {
     await expect(
       ordersService.publicLookup('ATV-NON-EXISTENT', 'customer.a@example.com'),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('strips gatewaySignature, gatewayOrderId, and gatewayPaymentId from customer and guest order responses', async () => {
+    const customerRes = await ordersService.findByIdWithAccess(
+      'ATV-ORDER-A',
+      'Bearer customer_a_token',
+      undefined,
+    );
+    expect(customerRes.payments[0]).toBeDefined();
+    expect(customerRes.payments[0].gatewaySignature).toBeUndefined();
+    expect(customerRes.payments[0].gatewayOrderId).toBeUndefined();
+    expect(customerRes.payments[0].gatewayPaymentId).toBeUndefined();
+
+    const guestRes = await ordersService.findByIdWithAccess(
+      'ATV-ORDER-A',
+      undefined,
+      'valid_guest_token_for_order_a',
+    );
+    expect(guestRes.payments[0]).toBeDefined();
+    expect(guestRes.payments[0].gatewaySignature).toBeUndefined();
+    expect(guestRes.payments[0].gatewayOrderId).toBeUndefined();
+    expect(guestRes.payments[0].gatewayPaymentId).toBeUndefined();
   });
 });

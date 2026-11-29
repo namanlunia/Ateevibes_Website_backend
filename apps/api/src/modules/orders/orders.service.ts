@@ -102,6 +102,21 @@ export class OrdersService {
     return serializeOrder(order);
   }
 
+  private sanitizeOrderForCustomer(order: any) {
+    const serialized = serializeOrder(order);
+    if (serialized && Array.isArray(serialized.payments)) {
+      serialized.payments = serialized.payments.map((p: any) => ({
+        id: p.id,
+        gateway: p.gateway,
+        amount: Number(p.amount),
+        currency: p.currency,
+        status: p.status,
+        createdAt: p.createdAt,
+      }));
+    }
+    return serialized;
+  }
+
   async findByIdWithAccess(id: string, authHeader?: string, orderToken?: string) {
     let order: any = null;
     if (this.prisma.isConnected) {
@@ -110,7 +125,16 @@ export class OrdersService {
         include: {
           items: true,
           shippingAddress: true,
-          payments: true,
+          payments: {
+            select: {
+              id: true,
+              gateway: true,
+              amount: true,
+              currency: true,
+              status: true,
+              createdAt: true,
+            },
+          },
           shipments: { include: { events: true } },
           refunds: true,
         },
@@ -129,7 +153,7 @@ export class OrdersService {
           audience: 'ateevibes:order-access',
         });
         if (payload && payload.orderId === order.id) {
-          return serializeOrder(order);
+          return this.sanitizeOrderForCustomer(order);
         }
         throw new ForbiddenException('Invalid order access token for this order.');
       } catch (err) {
@@ -175,7 +199,7 @@ export class OrdersService {
           (customerEmail && orderEmail === customerEmail);
 
         if (isOwner) {
-          return serializeOrder(order);
+          return this.sanitizeOrderForCustomer(order);
         }
 
         // Return 404 for other customers' orders to avoid leaking existence

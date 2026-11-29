@@ -20,7 +20,7 @@ export class HomepageController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.PRODUCT_MANAGER)
+  @Roles(Role.OWNER, Role.ADMIN, Role.PRODUCT_MANAGER)
   @Put('sections/:key')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update homepage section visibility and configuration' })

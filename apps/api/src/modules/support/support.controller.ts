@@ -24,7 +24,7 @@ export class SupportController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPPORT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.SUPPORT_STAFF)
   @Get('admin/tickets')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List support tickets by status and category with pagination' })
@@ -43,7 +43,7 @@ export class SupportController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPPORT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.SUPPORT_STAFF)
   @Get('admin/tickets/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get ticket thread with messages and internal notes' })
@@ -52,7 +52,7 @@ export class SupportController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.SUPPORT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.SUPPORT_STAFF)
   @Post('admin/tickets/:id/reply')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Reply to customer ticket or append private internal note' })

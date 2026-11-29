@@ -1,7 +1,8 @@
-import { Injectable, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Role } from '@ateevibes/shared';
+import { ASSIGNABLE_STAFF_ROLES } from './dto/create-staff.dto';
 
 @Injectable()
 export class UsersService {
@@ -38,6 +39,9 @@ export class UsersService {
   }
 
   async createStaff(data: { email: string; name: string; password: string; role: Role; phone?: string }) {
+    if (!(ASSIGNABLE_STAFF_ROLES as readonly string[]).includes(data.role)) {
+      throw new ForbiddenException('Cannot assign OWNER or CUSTOMER role via staff creation.');
+    }
     if (!this.prisma.isConnected) throw new BadRequestException('Database connection required.');
 
     if (!data.password || data.password.length < 8) {
@@ -73,6 +77,11 @@ export class UsersService {
 
   async updateStaffStatus(id: string, isActive: boolean) {
     if (!this.prisma.isConnected) throw new BadRequestException('Database connection required.');
+
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (target && target.role === Role.OWNER) {
+      throw new ForbiddenException('Cannot modify OWNER account status.');
+    }
 
     return this.prisma.user.update({
       where: { id },

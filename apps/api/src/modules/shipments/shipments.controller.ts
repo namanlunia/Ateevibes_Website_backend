@@ -21,7 +21,7 @@ export class ShipmentsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.FULFILMENT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.FULFILMENT_STAFF)
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create shipment record with AWB tracking number' })
@@ -30,7 +30,7 @@ export class ShipmentsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.FULFILMENT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.FULFILMENT_STAFF)
   @Put(':id/events')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Add carrier delivery milestone event' })

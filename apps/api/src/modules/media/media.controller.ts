@@ -21,7 +21,7 @@ import { Role } from '@ateevibes/shared';
 export class MediaController {
   constructor(private readonly mediaService: MediaService) {}
 
-  @Roles(Role.ADMIN, Role.PRODUCT_MANAGER)
+  @Roles(Role.OWNER, Role.ADMIN, Role.PRODUCT_MANAGER)
   @Post('upload')
   @ApiOperation({ summary: 'Upload product imagery or banners with MIME and size verification' })
   @ApiConsumes('multipart/form-data')

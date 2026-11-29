@@ -13,7 +13,7 @@ import { Role } from '@ateevibes/shared';
 export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
 
-  @Roles(Role.ADMIN, Role.ANALYST, Role.INVENTORY_MANAGER, Role.PRODUCT_MANAGER)
+  @Roles(Role.OWNER, Role.ADMIN, Role.ANALYST, Role.INVENTORY_MANAGER, Role.PRODUCT_MANAGER)
   @Get('overview')
   @ApiOperation({ summary: 'Authoritative KPI overview, revenue, orders, and inventory metrics' })
   async getOverviewMetrics(@Query('days') days = 30) {

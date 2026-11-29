@@ -13,7 +13,7 @@ import { Role } from '@ateevibes/shared';
 export class CustomersController {
   constructor(private readonly customersService: CustomersService) {}
 
-  @Roles(Role.ADMIN, Role.SUPPORT_STAFF, Role.ANALYST)
+  @Roles(Role.OWNER, Role.ADMIN, Role.SUPPORT_STAFF, Role.ANALYST)
   @Get()
   @ApiOperation({ summary: 'List customer profiles with search and pagination' })
   async findAll(
@@ -28,7 +28,7 @@ export class CustomersController {
     });
   }
 
-  @Roles(Role.ADMIN, Role.SUPPORT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.SUPPORT_STAFF)
   @Get(':id')
   @ApiOperation({ summary: 'Get customer details, address book, and lifetime order history' })
   async findById(@Param('id') id: string) {

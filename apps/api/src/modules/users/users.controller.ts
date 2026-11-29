@@ -14,21 +14,21 @@ import { Role } from '@ateevibes/shared';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Get()
   @ApiOperation({ summary: 'List all staff users and assigned roles' })
   async findAllStaff() {
     return this.usersService.findAllStaff();
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Post()
   @ApiOperation({ summary: 'Create new staff member with designated role' })
   async createStaff(@Body() body: CreateStaffDto) {
     return this.usersService.createStaff(body);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Put(':id/status')
   @ApiOperation({ summary: 'Activate or deactivate staff member account' })
   async updateStaffStatus(

@@ -20,7 +20,7 @@ export class SettingsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Get('admin')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get admin store configurations' })
@@ -29,7 +29,7 @@ export class SettingsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Get('admin/audit-logs')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Review privileged administrative audit logs' })

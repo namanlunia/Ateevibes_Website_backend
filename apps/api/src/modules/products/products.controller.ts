@@ -70,7 +70,7 @@ export class ProductsController {
 
   // Admin Endpoints
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.PRODUCT_MANAGER)
+  @Roles(Role.OWNER, Role.ADMIN, Role.PRODUCT_MANAGER)
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a new product with variants and stock (Admin/Product Manager)' })
@@ -79,7 +79,7 @@ export class ProductsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.PRODUCT_MANAGER)
+  @Roles(Role.OWNER, Role.ADMIN, Role.PRODUCT_MANAGER)
   @Put(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update product information, pricing, or status' })
@@ -88,7 +88,7 @@ export class ProductsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN)
+  @Roles(Role.OWNER, Role.ADMIN)
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()

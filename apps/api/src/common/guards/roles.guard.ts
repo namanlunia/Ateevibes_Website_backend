@@ -22,11 +22,6 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('User authentication required with suitable role permissions.');
     }
 
-    // OWNER has universal permission across all admin actions
-    if (user.role === Role.OWNER) {
-      return true;
-    }
-
     const hasRole = requiredRoles.includes(user.role);
     if (!hasRole) {
       throw new ForbiddenException(

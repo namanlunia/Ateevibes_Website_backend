@@ -56,7 +56,7 @@ export class OrdersController {
 
   // Admin Endpoints
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.FULFILMENT_STAFF, Role.SUPPORT_STAFF, Role.ANALYST)
+  @Roles(Role.OWNER, Role.ADMIN, Role.FULFILMENT_STAFF, Role.SUPPORT_STAFF, Role.ANALYST)
   @Get('admin/all')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin list all orders with filters, search, and pagination' })
@@ -77,7 +77,7 @@ export class OrdersController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN, Role.FULFILMENT_STAFF)
+  @Roles(Role.OWNER, Role.ADMIN, Role.FULFILMENT_STAFF)
   @Put('admin/:id/status')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update order fulfilment and status transition' })

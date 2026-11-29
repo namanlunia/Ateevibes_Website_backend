@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  ServiceUnavailableException,
   Logger,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -18,6 +19,7 @@ import {
 } from "@ateevibes/shared";
 import { serializeOrder } from "../../common/serialize-order";
 import { getRequiredSecret } from "../../config/required-env";
+import { isDevFallbackFlagEnabled } from "../../common/mock-mode";
 
 @Injectable()
 export class CheckoutService {
@@ -337,6 +339,11 @@ export class CheckoutService {
         : undefined;
 
     if (!this.prisma.isConnected) {
+      if (!isDevFallbackFlagEnabled()) {
+        throw new ServiceUnavailableException(
+          "Database unavailable: cannot place order while authoritative database is offline.",
+        );
+      }
       const orderId = `ATV-${new Date().getFullYear()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
       await this.inventoryService.reserveStockForOrder(orderId, reserveItems, 15);
       return {
@@ -348,7 +355,7 @@ export class CheckoutService {
         codFee: quote.codFee,
         grandTotal: quote.grandTotal,
         paymentMethod: dto.paymentMethod,
-        paymentStatus: isCod ? "pending" : "paid",
+        paymentStatus: "pending",
         estimatedDeliveryDate,
         items: quote.items,
         orderToken: signOrderToken(orderId),

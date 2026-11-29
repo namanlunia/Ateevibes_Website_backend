@@ -10,6 +10,9 @@ import { ConfigService } from '@nestjs/config';
 import { Role } from '@ateevibes/shared';
 import { isAuthFallbackEnabled, isPaymentSimulationEnabled, isSwaggerEnabled } from '../src/common/mock-mode';
 import { validateSecretsOrThrow } from '../src/config/required-env';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { CheckoutService } from '../src/modules/checkout/checkout.service';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 describe('AuthService & Production Mode Safety Tests', () => {
   let authService: AuthService;
@@ -50,54 +53,169 @@ describe('AuthService & Production Mode Safety Tests', () => {
     authService = new AuthService(mockPrisma, jwtService, configService);
   });
 
-  it('authenticates initial admin credentials correctly in offline/bootstrap mode', async () => {
-    const result = await authService.adminLogin({
-      email: 'admin@ateevibes.com',
-      password: TEST_ADMIN_PASSWORD,
-    });
-
-    expect(result).toBeDefined();
-    expect(result.accessToken).toBeDefined();
-    expect(result.refreshToken).toBeDefined();
-    expect(result.user.email).toBe('admin@ateevibes.com');
-    expect(result.user.role).toBe(Role.OWNER);
-  });
-
-  it('rejects invalid admin login credentials', async () => {
-    await expect(
-      authService.adminLogin({
+  it('authenticates initial admin credentials correctly in offline/bootstrap mode when ALLOW_DEV_FALLBACKS=true', async () => {
+    const prev = process.env.ALLOW_DEV_FALLBACKS;
+    process.env.ALLOW_DEV_FALLBACKS = 'true';
+    try {
+      const result = await authService.adminLogin({
         email: 'admin@ateevibes.com',
-        password: 'WrongPassword!',
-      }),
-    ).rejects.toThrow('Database offline and credentials do not match bootstrap fallback.');
+        password: TEST_ADMIN_PASSWORD,
+      });
+
+      expect(result).toBeDefined();
+      expect(result.accessToken).toBeDefined();
+      expect(result.refreshToken).toBeDefined();
+      expect(result.user.email).toBe('admin@ateevibes.com');
+      expect(result.user.role).toBe(Role.OWNER);
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prev;
+    }
   });
 
-  it('creates customer account and signs access token', async () => {
-    const result = await authService.customerSignup({
-      name: 'Naman Lunia',
-      email: 'naman@ateevibes.com',
-      password: 'CustomerPass14Chars!',
-      phone: '+919876543210',
-    });
-
-    expect(result).toBeDefined();
-    expect(result.user.role).toBe(Role.CUSTOMER);
-    expect(result.user.email).toBe('naman@ateevibes.com');
-    expect(result.accessToken).toBeDefined();
+  it('rejects invalid admin login credentials when ALLOW_DEV_FALLBACKS=true', async () => {
+    const prev = process.env.ALLOW_DEV_FALLBACKS;
+    process.env.ALLOW_DEV_FALLBACKS = 'true';
+    try {
+      await expect(
+        authService.adminLogin({
+          email: 'admin@ateevibes.com',
+          password: 'WrongPassword!',
+        }),
+      ).rejects.toThrow('Database offline and credentials do not match bootstrap fallback.');
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prev;
+    }
   });
 
-  it('refreshes token successfully with valid refresh token', async () => {
-    const loginResult = await authService.adminLogin({
-      email: 'admin@ateevibes.com',
-      password: TEST_ADMIN_PASSWORD,
-    });
+  it('creates customer account and signs access token in dev fallback mode', async () => {
+    const prev = process.env.ALLOW_DEV_FALLBACKS;
+    process.env.ALLOW_DEV_FALLBACKS = 'true';
+    try {
+      const result = await authService.customerSignup({
+        name: 'Naman Lunia',
+        email: 'naman@ateevibes.com',
+        password: 'CustomerPass14Chars!',
+        phone: '+919876543210',
+      });
 
-    const refreshed = await authService.refreshToken({
-      refreshToken: loginResult.refreshToken,
-    });
+      expect(result).toBeDefined();
+      expect(result.user.role).toBe(Role.CUSTOMER);
+      expect(result.user.email).toBe('naman@ateevibes.com');
+      expect(result.accessToken).toBeDefined();
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prev;
+    }
+  });
 
-    expect(refreshed.accessToken).toBeDefined();
-    expect(refreshed.user.email).toBe('admin@ateevibes.com');
+  it('refreshes token successfully with valid refresh token in dev fallback mode', async () => {
+    const prev = process.env.ALLOW_DEV_FALLBACKS;
+    process.env.ALLOW_DEV_FALLBACKS = 'true';
+    try {
+      const loginResult = await authService.adminLogin({
+        email: 'admin@ateevibes.com',
+        password: TEST_ADMIN_PASSWORD,
+      });
+
+      const refreshed = await authService.refreshToken({
+        refreshToken: loginResult.refreshToken,
+      });
+
+      expect(refreshed.accessToken).toBeDefined();
+      expect(refreshed.user.email).toBe('admin@ateevibes.com');
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prev;
+    }
+  });
+
+  it('fails closed on DB outage when ALLOW_DEV_FALLBACKS is unset or in production', async () => {
+    const prevAllow = process.env.ALLOW_DEV_FALLBACKS;
+    const prevEnv = process.env.NODE_ENV;
+    try {
+      delete process.env.ALLOW_DEV_FALLBACKS;
+      expect(isAuthFallbackEnabled({ prismaConnected: false })).toBe(false);
+      expect(isPaymentSimulationEnabled(configService, false)).toBe(false);
+
+      await expect(
+        authService.adminLogin({ email: 'admin@ateevibes.com', password: TEST_ADMIN_PASSWORD }),
+      ).rejects.toThrow();
+
+      process.env.ALLOW_DEV_FALLBACKS = 'true';
+      process.env.NODE_ENV = 'production';
+      expect(isAuthFallbackEnabled({ prismaConnected: false })).toBe(false);
+      expect(isPaymentSimulationEnabled(configService, false)).toBe(false);
+      expect(() =>
+        validateSecretsOrThrow(
+          new ConfigService({
+            JWT_SECRET: TEST_JWT_SECRET,
+            JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
+            ALLOW_DEV_FALLBACKS: 'true',
+          }),
+        ),
+      ).toThrow(/ALLOW_DEV_FALLBACKS/);
+    } finally {
+      if (prevAllow === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prevAllow;
+      process.env.NODE_ENV = prevEnv;
+    }
+  });
+
+  it('rethrows PrismaService connection error in production and forces pending status in offline checkout fallback', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevAllow = process.env.ALLOW_DEV_FALLBACKS;
+    try {
+      process.env.NODE_ENV = 'production';
+      const fakePrisma = Object.create(PrismaService.prototype);
+      fakePrisma.logger = { log: () => undefined, warn: () => undefined, error: () => undefined };
+      fakePrisma.$connect = async () => {
+        throw new Error('ECONNREFUSED');
+      };
+      await expect(fakePrisma.onModuleInit()).rejects.toThrow('ECONNREFUSED');
+
+      process.env.NODE_ENV = 'test';
+      delete process.env.ALLOW_DEV_FALLBACKS;
+      const offlineCheckout = new CheckoutService(
+        { isConnected: false } as any,
+        { reserveStockForOrder: async () => ({ reserved: true }) } as any,
+        configService,
+      );
+      await expect(
+        offlineCheckout.createOrder({
+          items: [{ productId: 'classic-oversize-tee-cream', variantId: 'var-1', size: 'M', quantity: 1 }],
+          paymentMethod: 'upi' as any,
+          address: {
+            fullName: 'Naman Lunia',
+            phone: '9876543210',
+            line1: '123 MG Road',
+            city: 'Bengaluru',
+            state: 'Karnataka',
+            pincode: '560001',
+          },
+        } as any),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      process.env.ALLOW_DEV_FALLBACKS = 'true';
+      const fallbackOrder = await offlineCheckout.createOrder({
+        items: [{ productId: 'classic-oversize-tee-cream', variantId: 'var-1', size: 'M', quantity: 1 }],
+        paymentMethod: 'upi' as any,
+        address: {
+          fullName: 'Naman Lunia',
+          phone: '9876543210',
+          line1: '123 MG Road',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560001',
+        },
+      } as any);
+      expect(fallbackOrder.paymentStatus).toBe('pending');
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevAllow === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prevAllow;
+    }
   });
 
   it('strictly disables auth fallback and payment simulation in production mode', () => {
@@ -172,30 +290,55 @@ describe('AuthService & Production Mode Safety Tests', () => {
 
   it('fails fast via validateSecretsOrThrow when secrets or Razorpay placeholders are present in production', () => {
     const originalEnv = process.env.NODE_ENV;
+    const savedKeys = [
+      'JWT_SECRET',
+      'JWT_REFRESH_SECRET',
+      'ALLOW_DEV_FALLBACKS',
+      'RAZORPAY_KEY_ID',
+      'RAZORPAY_KEY_SECRET',
+      'RAZORPAY_WEBHOOK_SECRET',
+    ] as const;
+    const saved: Record<string, string | undefined> = {};
+    for (const k of savedKeys) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    const makeCfg = (envMap: Record<string, string>) => ({
+      get: (k: string) => envMap[k],
+    });
     try {
       process.env.NODE_ENV = 'production';
-      const missingJwtConfig = new ConfigService({});
-      expect(() => validateSecretsOrThrow(missingJwtConfig)).toThrow(/JWT_SECRET/);
+      expect(() => validateSecretsOrThrow(makeCfg({}))).toThrow(/JWT_SECRET/);
 
-      const placeholderRzpConfig = new ConfigService({
-        JWT_SECRET: TEST_JWT_SECRET,
-        JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
-        RAZORPAY_KEY_ID: 'rzp_test_placeholder',
-        RAZORPAY_KEY_SECRET: 'rzp_secret_placeholder',
-        RAZORPAY_WEBHOOK_SECRET: 'rzp_webhook_secret_placeholder',
-      });
-      expect(() => validateSecretsOrThrow(placeholderRzpConfig)).toThrow(/RAZORPAY_KEY_ID/);
+      expect(() =>
+        validateSecretsOrThrow(
+          makeCfg({
+            JWT_SECRET: TEST_JWT_SECRET,
+            JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
+            RAZORPAY_KEY_ID: 'rzp_test_placeholder',
+            RAZORPAY_KEY_SECRET: 'rzp_secret_placeholder',
+            RAZORPAY_WEBHOOK_SECRET: 'rzp_webhook_secret_placeholder',
+          }),
+        ),
+      ).toThrow(/RAZORPAY_KEY_ID/);
 
-      const validProdConfig = new ConfigService({
-        JWT_SECRET: TEST_JWT_SECRET,
-        JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
-        RAZORPAY_KEY_ID: 'rzp_live_123456',
-        RAZORPAY_KEY_SECRET: 'live_secret_xyz_123456789',
-        RAZORPAY_WEBHOOK_SECRET: 'live_whsec_xyz_123456789',
-      });
-      expect(() => validateSecretsOrThrow(validProdConfig)).not.toThrow();
+      expect(() =>
+        validateSecretsOrThrow(
+          makeCfg({
+            JWT_SECRET: TEST_JWT_SECRET,
+            JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
+            RAZORPAY_KEY_ID: 'rzp_live_123456',
+            RAZORPAY_KEY_SECRET: 'live_secret_xyz_123456789',
+            RAZORPAY_WEBHOOK_SECRET: 'live_whsec_xyz_123456789',
+          }),
+        ),
+      ).not.toThrow();
     } finally {
       process.env.NODE_ENV = originalEnv;
+      for (const k of savedKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
     }
   });
 });

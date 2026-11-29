@@ -32,6 +32,14 @@ export function validateSecretsOrThrow(
   }
 
   if (process.env.NODE_ENV === "production") {
+    const allowDevFallbacks =
+      configService.get("ALLOW_DEV_FALLBACKS") || process.env.ALLOW_DEV_FALLBACKS;
+    if (allowDevFallbacks === "true") {
+      throw new Error(
+        "FATAL: ALLOW_DEV_FALLBACKS=true is strictly forbidden in production."
+      );
+    }
+
     const rzpKeyId = configService.get("RAZORPAY_KEY_ID") || process.env.RAZORPAY_KEY_ID;
     const rzpKeySecret = configService.get("RAZORPAY_KEY_SECRET") || process.env.RAZORPAY_KEY_SECRET;
     const rzpWebhookSecret =

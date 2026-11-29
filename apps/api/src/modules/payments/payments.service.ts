@@ -12,7 +12,10 @@ import * as crypto from "crypto";
 import { Role } from "@ateevibes/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { InventoryService } from "../inventory/inventory.service";
-import { isPaymentSimulationEnabled } from "../../common/mock-mode";
+import {
+  isDevFallbackFlagEnabled,
+  isPaymentSimulationEnabled,
+} from "../../common/mock-mode";
 import { getRequiredSecret } from "../../config/required-env";
 
 @Injectable()
@@ -291,7 +294,7 @@ export class PaymentsService {
 
     const allowDemoShortcut =
       isSimulation &&
-      process.env.NODE_ENV !== "production" &&
+      isDevFallbackFlagEnabled() &&
       isPlaceholderSecret &&
       body.razorpaySignature === "demo_verified";
 
@@ -362,7 +365,7 @@ export class PaymentsService {
     const signatureMatches =
       bufExp.length === bufSig.length && crypto.timingSafeEqual(bufExp, bufSig);
 
-    if (isSimulation && process.env.NODE_ENV !== "production") {
+    if (isSimulation && isDevFallbackFlagEnabled()) {
       if (!isPlaceholderWebhookSecret && !signatureMatches) {
         throw new UnauthorizedException("Invalid webhook signature");
       }

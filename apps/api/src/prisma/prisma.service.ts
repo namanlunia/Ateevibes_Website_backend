@@ -19,6 +19,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       this.logger.log('Authoritative PostgreSQL database connected via Prisma.');
     } catch (err: any) {
       this.isConnected = false;
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.error(`Fatal database connection failure in production: ${err?.message ?? err}`);
+        throw err;
+      }
       this.logger.warn(`Database connection deferred or offline: ${err.message}. Ensure DATABASE_URL is configured.`);
     }
   }

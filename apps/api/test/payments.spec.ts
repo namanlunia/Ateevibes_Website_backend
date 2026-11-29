@@ -164,9 +164,20 @@ describe('PaymentsService Signature & Webhook Tests', () => {
     );
     await expect(svc.createRazorpayOrder('ATV-PAID', `Bearer ${ownerJwt}`)).rejects.toThrow(BadRequestException);
 
-    // Valid owner -> succeeds
-    const res = await svc.createRazorpayOrder('ATV-OWN-1', `Bearer ${ownerJwt}`);
-    expect(res.gatewayOrderId).toBeDefined();
+    // Without ALLOW_DEV_FALLBACKS, placeholder keys fail closed
+    const prevAllow = process.env.ALLOW_DEV_FALLBACKS;
+    delete process.env.ALLOW_DEV_FALLBACKS;
+    await expect(svc.createRazorpayOrder('ATV-OWN-1', `Bearer ${ownerJwt}`)).rejects.toThrow(BadRequestException);
+
+    // Valid owner with explicit ALLOW_DEV_FALLBACKS=true -> succeeds in simulation
+    process.env.ALLOW_DEV_FALLBACKS = 'true';
+    try {
+      const res = await svc.createRazorpayOrder('ATV-OWN-1', `Bearer ${ownerJwt}`);
+      expect(res.gatewayOrderId).toBeDefined();
+    } finally {
+      if (prevAllow === undefined) delete process.env.ALLOW_DEV_FALLBACKS;
+      else process.env.ALLOW_DEV_FALLBACKS = prevAllow;
+    }
 
     // Duplicate verify replay -> succeeds idempotently
     const r1 = await paymentsService.verifyPaymentSignature({

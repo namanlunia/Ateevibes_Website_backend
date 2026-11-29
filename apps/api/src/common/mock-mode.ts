@@ -4,8 +4,12 @@ export interface ModeContext {
   prismaConnected: boolean;
 }
 
+export function isDevFallbackFlagEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" && process.env.ALLOW_DEV_FALLBACKS === "true";
+}
+
 export function isAuthFallbackEnabled(ctx: ModeContext): boolean {
-  if (process.env.NODE_ENV === "production") {
+  if (!isDevFallbackFlagEnabled()) {
     return false;
   }
   return ctx.prismaConnected === false;
@@ -15,7 +19,7 @@ export function isPaymentSimulationEnabled(
   config: ConfigService,
   prismaConnected: boolean,
 ): boolean {
-  if (process.env.NODE_ENV === "production") {
+  if (!isDevFallbackFlagEnabled()) {
     return false;
   }
   if (!prismaConnected) {

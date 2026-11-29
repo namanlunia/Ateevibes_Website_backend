@@ -101,8 +101,13 @@ describe('Order Access Control & Security Tests', () => {
             return { orderId: 'ATV-ORDER-A', type: 'order_access' };
           }
         }
+        if (token === 'wrong_type_order_token') {
+          return { orderId: 'ATV-ORDER-A', type: 'access' };
+        }
         if (token === 'customer_a_token') {
-          return { sub: 'cust-aaa', role: Role.CUSTOMER, email: 'customer.a@example.com' };
+          if (options?.audience === 'ateevibes:user' && options?.issuer === 'ateevibes-api') {
+            return { sub: 'cust-aaa', role: Role.CUSTOMER, email: 'customer.a@example.com' };
+          }
         }
         if (token === 'customer_b_token') {
           return { sub: 'cust-bbb', role: Role.CUSTOMER, email: 'customer.b@example.com' };
@@ -241,5 +246,18 @@ describe('Order Access Control & Security Tests', () => {
     expect(guestRes.payments[0].gatewaySignature).toBeUndefined();
     expect(guestRes.payments[0].gatewayOrderId).toBeUndefined();
     expect(guestRes.payments[0].gatewayPaymentId).toBeUndefined();
+  });
+
+  it('rejects partial phone digits in publicLookup and accepts exact normalized full phone', async () => {
+    await expect(ordersService.publicLookup('ATV-ORDER-A', '9876543')).rejects.toThrow(NotFoundException);
+    const fullMatch = await ordersService.publicLookup('ATV-ORDER-A', '+91 98765-43210');
+    expect(fullMatch.id).toBe('ATV-ORDER-A');
+    expect(fullMatch.shippingAddress).toBeUndefined();
+  });
+
+  it('rejects order token without order_access type', async () => {
+    await expect(
+      ordersService.findByIdWithAccess('ATV-ORDER-A', undefined, 'wrong_type_order_token'),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

@@ -242,7 +242,12 @@ export class AuthService {
       );
       const payload = this.jwtService.verify(dto.refreshToken, {
         secret: refreshSecret,
+        audience: "ateevibes:user",
+        issuer: "ateevibes-api",
       });
+      if (payload?.tokenType === "access") {
+        throw new UnauthorizedException("Invalid refresh token type.");
+      }
 
       if (!this.prisma.isConnected) {
         const fallbackAllowed = isAuthFallbackEnabled({ prismaConnected: false });
@@ -306,16 +311,21 @@ export class AuthService {
   }
 
   private async generateTokens(user: { id: string; email: string; name: string; role: Role | string }) {
-    const payload = {
+    const basePayload = {
       sub: user.id,
       email: user.email,
       name: user.name,
       role: user.role,
     };
 
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: this.configService.get("JWT_EXPIRES_IN") || "1d",
-    });
+    const accessToken = this.jwtService.sign(
+      { ...basePayload, tokenType: "access" },
+      {
+        expiresIn: this.configService.get("JWT_EXPIRES_IN") || "1d",
+        audience: "ateevibes:user",
+        issuer: "ateevibes-api",
+      },
+    );
 
     const refreshSecret = getRequiredSecret(
       this.configService,
@@ -323,10 +333,15 @@ export class AuthService {
       undefined,
     );
 
-    const refreshToken = this.jwtService.sign(payload, {
-      secret: refreshSecret,
-      expiresIn: this.configService.get("JWT_REFRESH_EXPIRES_IN") || "7d",
-    });
+    const refreshToken = this.jwtService.sign(
+      { ...basePayload, tokenType: "refresh" },
+      {
+        secret: refreshSecret,
+        expiresIn: this.configService.get("JWT_REFRESH_EXPIRES_IN") || "7d",
+        audience: "ateevibes:user",
+        issuer: "ateevibes-api",
+      },
+    );
 
     return {
       accessToken,

@@ -12,6 +12,18 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { OrderStatus, Role } from '@ateevibes/shared';
 import { serializeOrder } from '../../common/serialize-order';
+import { getRequiredSecret } from '../../config/required-env';
+
+function normalizeIndianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return digits;
+}
 
 @Injectable()
 export class OrdersService {
@@ -25,10 +37,11 @@ export class OrdersService {
   ) {}
 
   private getOrderTokenSecret(): string {
-    return (
-      this.configService.get<string>('ORDER_TOKEN_SECRET') ||
-      `${this.configService.get<string>('JWT_SECRET') || 'ateevibes_super_secret_jwt_key_2026'}_order_access`
-    );
+    const explicit = this.configService.get<string>('ORDER_TOKEN_SECRET');
+    if (explicit && explicit.trim().length > 0) {
+      return explicit.trim();
+    }
+    return `${getRequiredSecret(this.configService, 'JWT_SECRET')}_order_access`;
   }
 
   async findAll(query?: {
@@ -152,7 +165,7 @@ export class OrdersService {
           secret: this.getOrderTokenSecret(),
           audience: 'ateevibes:order-access',
         });
-        if (payload && payload.orderId === order.id) {
+        if (payload && payload.type === 'order_access' && payload.orderId === order.id) {
           return this.sanitizeOrderForCustomer(order);
         }
         throw new ForbiddenException('Invalid order access token for this order.');
@@ -167,9 +180,12 @@ export class OrdersService {
       const token = authHeader.slice(7).trim();
       let userPayload: any;
       try {
-        const jwtSecret =
-          this.configService.get<string>('JWT_SECRET') || 'ateevibes_super_secret_jwt_key_2026';
-        userPayload = this.jwtService.verify(token, { secret: jwtSecret });
+        const jwtSecret = getRequiredSecret(this.configService, 'JWT_SECRET');
+        userPayload = this.jwtService.verify(token, {
+          secret: jwtSecret,
+          audience: 'ateevibes:user',
+          issuer: 'ateevibes-api',
+        });
       } catch {
         throw new UnauthorizedException('Invalid or expired authentication token.');
       }
@@ -221,12 +237,10 @@ export class OrdersService {
 
     const cleanId = orderId.trim();
     const cleanContact = contact.trim().toLowerCase();
-    // Classify the contact: a phone candidate must be almost entirely digits (>=7 digits,
-    // at most +/spaces/dashes formatting left over). Otherwise it must be a full email.
-    // Never build wildcard conditions for mixed inputs (timestamped emails contain digits).
-    const phoneDigits = cleanContact.replace(/\D/g, '');
-    const nonDigitChars = cleanContact.length - phoneDigits.length;
-    const isPhoneContact = phoneDigits.length >= 7 && nonDigitChars <= 4;
+    const normalizedInputPhone = normalizeIndianPhone(cleanContact);
+    const rawDigits = cleanContact.replace(/\D/g, '');
+    const nonDigitChars = cleanContact.length - rawDigits.length;
+    const isPhoneContact = normalizedInputPhone.length >= 10 && nonDigitChars <= 4;
     const isEmailContact = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContact);
     if (!isPhoneContact && !isEmailContact) {
       throw new NotFoundException('No matching order found for the provided details.');
@@ -235,9 +249,9 @@ export class OrdersService {
     const order = await this.prisma.order.findFirst({
       where: {
         id: { equals: cleanId, mode: 'insensitive' },
-        shippingAddress: isPhoneContact
-          ? { phone: { contains: phoneDigits } }
-          : { email: { equals: cleanContact, mode: 'insensitive' } },
+        ...(!isPhoneContact
+          ? { shippingAddress: { email: { equals: cleanContact, mode: 'insensitive' } } }
+          : {}),
       },
       select: {
         id: true,
@@ -246,6 +260,9 @@ export class OrdersService {
         paymentMethod: true,
         estimatedDeliveryDate: true,
         createdAt: true,
+        shippingAddress: {
+          select: { phone: true, email: true },
+        },
         items: {
           select: {
             productName: true,
@@ -274,7 +291,19 @@ export class OrdersService {
       throw new NotFoundException('No matching order found for the provided details.');
     }
 
-    return serializeOrder(order);
+    if (isPhoneContact) {
+      const storedPhone = order.shippingAddress?.phone || '';
+      if (normalizeIndianPhone(storedPhone) !== normalizedInputPhone) {
+        throw new NotFoundException('No matching order found for the provided details.');
+      }
+    } else if (order.shippingAddress?.email) {
+      if (order.shippingAddress.email.toLowerCase() !== cleanContact) {
+        throw new NotFoundException('No matching order found for the provided details.');
+      }
+    }
+
+    const { shippingAddress: _omitted, ...safeOrder } = order;
+    return serializeOrder(safeOrder);
   }
 
   async findByCustomerEmail(email: string) {

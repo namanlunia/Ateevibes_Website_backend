@@ -23,6 +23,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       secretOrKey: getRequiredSecret(configService, "JWT_SECRET"),
+      audience: "ateevibes:user",
+      issuer: "ateevibes-api",
     });
   }
 

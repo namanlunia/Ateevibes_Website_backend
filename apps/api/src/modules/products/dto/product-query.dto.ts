@@ -16,11 +16,6 @@ export class ProductQueryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  tag?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
   sleeve?: string;
 
   @ApiPropertyOptional()

@@ -27,9 +27,6 @@ export class CustomersService {
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
-        include: {
-          addresses: true,
-        },
       }),
       this.prisma.customerProfile.count({ where }),
     ]);
@@ -48,9 +45,6 @@ export class CustomersService {
 
     const customer = await this.prisma.customerProfile.findUnique({
       where: { id },
-      include: {
-        addresses: true,
-      },
     });
 
     if (!customer) throw new NotFoundException(`Customer ${id} not found.`);
@@ -59,11 +53,22 @@ export class CustomersService {
     const orders = await this.prisma.order.findMany({
       where: { shippingAddress: { email: customer.email } },
       orderBy: { createdAt: 'desc' },
-      include: { items: true },
+      include: { items: true, shippingAddress: true },
     });
+
+    const addressMap = new Map<string, any>();
+    for (const order of orders) {
+      const addr = order.shippingAddress;
+      if (!addr) continue;
+      const key = `${addr.addressLine1}|${addr.city}|${addr.pincode}`;
+      if (!addressMap.has(key)) {
+        addressMap.set(key, addr);
+      }
+    }
 
     return {
       ...customer,
+      addresses: Array.from(addressMap.values()),
       orders,
       totalOrders: orders.length,
       totalSpent: orders.reduce((sum, o) => sum + Number(o.grandTotal), 0),

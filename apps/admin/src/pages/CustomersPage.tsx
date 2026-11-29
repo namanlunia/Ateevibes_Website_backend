@@ -85,20 +85,19 @@ export const CustomersPage: React.FC = () => {
                 <th className="py-3.5">Email</th>
                 <th className="py-3.5">Phone</th>
                 <th className="py-3.5">Registered</th>
-                <th className="py-3.5">Addresses</th>
                 <th className="py-3.5 pr-4 text-right">Profile</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-sandstone/40">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-xs text-ink-500">
+                  <td colSpan={5} className="py-12 text-center text-xs text-ink-500">
                     Loading customer profiles...
                   </td>
                 </tr>
               ) : customers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-xs text-ink-500">
+                  <td colSpan={5} className="py-12 text-center text-xs text-ink-500">
                     No customer records found.
                   </td>
                 </tr>
@@ -114,9 +113,6 @@ export const CustomersPage: React.FC = () => {
                         month: 'short',
                         year: 'numeric',
                       })}
-                    </td>
-                    <td className="py-3.5 text-ink-600">
-                      {c.addresses?.length || 0} saved
                     </td>
                     <td className="py-3.5 pr-4 text-right">
                       <button

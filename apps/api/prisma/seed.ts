@@ -367,22 +367,6 @@ async function main() {
   }
   console.log("✓ Seeded promo coupons (ATEE10, WELCOME15)");
 
-  // 5. Supplier
-  await prisma.supplier.upsert({
-    where: { id: "sup-mumbai-01" },
-    update: {},
-    create: {
-      id: "sup-mumbai-01",
-      name: "Ateevibes Mumbai Textiles",
-      contactName: "Ramesh Patel",
-      email: "production@ateevibes.com",
-      phone: "+919820000000",
-      address: "Kalbadevi Textile Market, Mumbai, Maharashtra",
-      notes: "Master weaver and dyer for China jacquard and honeycomb waffle knits",
-    },
-  });
-  console.log("✓ Seeded master supplier");
-
   console.log("✅ Ateevibes Database Seed Completed.");
 }
 

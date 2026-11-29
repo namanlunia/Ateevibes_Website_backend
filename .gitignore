@@ -45,3 +45,7 @@ coverage/
 # Prisma
 generated/
 *.tsbuildinfo
+
+# Uploaded media files (runtime artifacts)
+uploads/
+apps/api/uploads/

@@ -4,6 +4,8 @@ import { apiClient } from "../../api/client";
 import { Product } from "../../types";
 import { useDialogModal } from "../../hooks/useDialogModal";
 
+type GarmentSize = "S" | "M" | "L" | "XL" | "XXL";
+
 interface ReceiveStockModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -18,7 +20,7 @@ export const ReceiveStockModal: React.FC<ReceiveStockModalProps> = ({
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState("");
   const [selectedVariantId, setSelectedVariantId] = useState("");
-  const [selectedSize, setSelectedSize] = useState<"S" | "M" | "L" | "XL">("M");
+  const [selectedSize, setSelectedSize] = useState<GarmentSize>("M");
   const [quantity, setQuantity] = useState<number>(10);
   const [referencePOId, setReferencePOId] = useState("");
   const [notes, setNotes] = useState("");
@@ -167,13 +169,14 @@ export const ReceiveStockModal: React.FC<ReceiveStockModalProps> = ({
               <label className="block font-semibold text-ink-700 mb-1">Garment Size *</label>
               <select
                 value={selectedSize}
-                onChange={(e) => setSelectedSize(e.target.value as any)}
+                onChange={(e) => setSelectedSize(e.target.value as GarmentSize)}
                 className="w-full px-3 py-2 bg-ivory border border-sandstone rounded-lg focus:outline-none focus:border-gold text-obsidian font-bold"
               >
                 <option value="S">S (Small)</option>
                 <option value="M">M (Medium)</option>
                 <option value="L">L (Large)</option>
                 <option value="XL">XL (Extra Large)</option>
+                <option value="XXL">XXL (Double Extra Large)</option>
               </select>
             </div>
 

@@ -111,8 +111,20 @@ export class PaymentsService {
         throw new BadRequestException(data.error?.description || "Gateway error");
       }
 
-      await this.prisma.payment.create({
-        data: {
+      const existingPayment = await this.prisma.payment.findFirst({
+        where: { orderId: order.id },
+      });
+      await this.prisma.payment.upsert({
+        where: { id: existingPayment?.id || `pay-${order.id}` },
+        update: {
+          gateway: "RAZORPAY",
+          gatewayOrderId: data.id,
+          amount: order.grandTotal,
+          currency: "INR",
+          status: "pending",
+        },
+        create: {
+          id: `pay-${order.id}`,
           orderId: order.id,
           gateway: "RAZORPAY",
           gatewayOrderId: data.id,
@@ -381,6 +393,108 @@ export class PaymentsService {
       }
 
       await this.inventoryService.commitReservation(orderId);
+    } else if (event === "payment.failed" && this.prisma.isConnected) {
+      const paymentEntity = payload.payload?.payment?.entity;
+      const gatewayOrderId = paymentEntity?.order_id;
+      const notesOrderId = paymentEntity?.notes?.orderId;
+
+      let paymentRecord = gatewayOrderId
+        ? await this.prisma.payment.findFirst({ where: { gatewayOrderId } })
+        : null;
+      if (!paymentRecord && notesOrderId) {
+        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
+      }
+      const orderId = paymentRecord?.orderId || notesOrderId;
+
+      await this.prisma.paymentEvent.create({
+        data: {
+          id: eventId,
+          paymentId: paymentRecord?.id ?? null,
+          eventType: event,
+          rawPayload: payload,
+        },
+      });
+
+      if (orderId) {
+        const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+        if (order && order.paymentStatus !== "paid" && order.paymentStatus !== "refunded") {
+          await this.prisma.order.update({
+            where: { id: orderId },
+            data: { paymentStatus: "failed" },
+          });
+          await this.prisma.payment.updateMany({
+            where: { orderId, status: { not: "paid" } },
+            data: {
+              ...(paymentEntity?.id ? { gatewayPaymentId: paymentEntity.id } : {}),
+              status: "failed",
+            },
+          });
+          await this.inventoryService.releaseReservation(orderId);
+        }
+      }
+    } else if ((event === "refund.processed" || event === "refund.created") && this.prisma.isConnected) {
+      const refundEntity = payload.payload?.refund?.entity;
+      const paymentId = refundEntity?.payment_id;
+      const notesOrderId = refundEntity?.notes?.orderId;
+
+      let paymentRecord = paymentId
+        ? await this.prisma.payment.findFirst({ where: { gatewayPaymentId: paymentId } })
+        : null;
+      if (!paymentRecord && notesOrderId) {
+        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
+      }
+      const orderId = paymentRecord?.orderId || notesOrderId;
+
+      await this.prisma.paymentEvent.create({
+        data: {
+          id: eventId,
+          paymentId: paymentRecord?.id ?? null,
+          eventType: event,
+          rawPayload: payload,
+        },
+      });
+
+      if (orderId) {
+        const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+        if (order) {
+          const refundStatus = event === "refund.processed" ? "PROCESSED" : "APPROVED";
+          const refundAmount =
+            refundEntity?.amount != null ? Number(refundEntity.amount) / 100 : Number(order.grandTotal);
+          const gatewayRefundId = refundEntity?.id;
+
+          const existingRefund = gatewayRefundId
+            ? await this.prisma.refund.findFirst({ where: { gatewayRefundId } })
+            : null;
+
+          if (existingRefund) {
+            await this.prisma.refund.update({
+              where: { id: existingRefund.id },
+              data: { status: refundStatus },
+            });
+          } else {
+            await this.prisma.refund.create({
+              data: {
+                orderId,
+                amount: refundAmount,
+                reason: refundEntity?.notes?.reason || "Razorpay gateway refund",
+                status: refundStatus,
+                gatewayRefundId,
+              },
+            });
+          }
+
+          if (event === "refund.processed") {
+            await this.prisma.order.update({
+              where: { id: orderId },
+              data: { paymentStatus: "refunded" },
+            });
+            await this.prisma.payment.updateMany({
+              where: { orderId },
+              data: { status: "refunded" },
+            });
+          }
+        }
+      }
     } else if (this.prisma.isConnected) {
       await this.prisma.paymentEvent.create({
         data: {

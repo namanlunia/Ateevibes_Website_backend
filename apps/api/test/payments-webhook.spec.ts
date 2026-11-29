@@ -43,6 +43,7 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
         findUnique: async ({ where }: any) => ({
           id: where.id,
           grandTotal: 1299,
+          paymentStatus: 'pending',
         }),
         update: async () => ({ id: 'ATV-TEST-ORDER', paymentStatus: 'paid' }),
       },
@@ -227,5 +228,88 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
     // Replay is idempotent because PaymentEvent was recorded unconditionally
     const replay = await paymentsService.processWebhook(sig, rawBuffer);
     expect(replay.idempotent).toBe(true);
+  });
+
+  it('handles payment.failed webhook by marking order failed and releasing reservation', async () => {
+    let releasedOrder: string | null = null;
+    let updatedOrderStatus: string | null = null;
+    mockInventoryService.releaseReservation = async (orderId: string) => {
+      releasedOrder = orderId;
+    };
+    mockPrisma.order.update = async ({ data }: any) => {
+      updatedOrderStatus = data.paymentStatus;
+      return { id: 'ATV-TEST-ORDER', paymentStatus: data.paymentStatus };
+    };
+
+    const rawBuffer = Buffer.from(
+      JSON.stringify({
+        event: 'payment.failed',
+        event_id: 'evt_failed_1',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_fail_1',
+              order_id: 'order_gw_123',
+              status: 'failed',
+              notes: { orderId: 'ATV-TEST-ORDER' },
+            },
+          },
+        },
+      }),
+      'utf-8',
+    );
+    const sig = crypto.createHmac('sha256', webhookSecret).update(rawBuffer).digest('hex');
+    const result = await paymentsService.processWebhook(sig, rawBuffer);
+
+    expect(result.received).toBe(true);
+    expect(updatedOrderStatus).toBe('failed');
+    expect(releasedOrder).toBe('ATV-TEST-ORDER');
+  });
+
+  it('handles refund.processed webhook by writing Refund row and transitioning paymentStatus to refunded', async () => {
+    const createdRefunds: any[] = [];
+    let updatedOrderStatus: string | null = null;
+    mockPrisma.payment.findFirst = async () => ({
+      id: 'pay_rec_123',
+      orderId: 'ATV-TEST-ORDER',
+      gatewayPaymentId: 'pay_987',
+    });
+    mockPrisma.refund = {
+      findFirst: async () => null,
+      create: async ({ data }: any) => {
+        createdRefunds.push(data);
+        return data;
+      },
+    };
+    mockPrisma.order.update = async ({ data }: any) => {
+      updatedOrderStatus = data.paymentStatus;
+      return { id: 'ATV-TEST-ORDER', paymentStatus: data.paymentStatus };
+    };
+
+    const rawBuffer = Buffer.from(
+      JSON.stringify({
+        event: 'refund.processed',
+        event_id: 'evt_refund_1',
+        payload: {
+          refund: {
+            entity: {
+              id: 'rfnd_123',
+              payment_id: 'pay_987',
+              amount: 129900,
+              notes: { reason: 'Customer returned defective item' },
+            },
+          },
+        },
+      }),
+      'utf-8',
+    );
+    const sig = crypto.createHmac('sha256', webhookSecret).update(rawBuffer).digest('hex');
+    const result = await paymentsService.processWebhook(sig, rawBuffer);
+
+    expect(result.received).toBe(true);
+    expect(createdRefunds.length).toBe(1);
+    expect(createdRefunds[0].amount).toBe(1299);
+    expect(createdRefunds[0].status).toBe('PROCESSED');
+    expect(updatedOrderStatus).toBe('refunded');
   });
 });

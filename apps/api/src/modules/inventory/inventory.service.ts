@@ -127,6 +127,11 @@ export class InventoryService {
       if (newQuantity < 0) {
         throw new BadRequestException(`Insufficient stock. Current on-hand is ${stock.quantity}.`);
       }
+      if (newQuantity < stock.reserved) {
+        throw new BadRequestException(
+          `Cannot adjust on-hand stock (${newQuantity}) below active reserved quantity (${stock.reserved}).`,
+        );
+      }
 
       const updated = await tx.variantStock.update({
         where: { id: stock.id },
@@ -281,15 +286,15 @@ export class InventoryService {
           },
         });
 
-        // Record movement
+        // Record movement (RESERVE does not change physical on-hand stock, delta is 0)
         await tx.inventoryMovement.create({
           data: {
             variantId: item.variantId,
             size: item.size,
             type: 'RESERVE',
-            quantity: -item.quantity,
+            quantity: 0,
             referenceOrderId: orderId,
-            notes: `Checkout reservation for order ${orderId}`,
+            notes: `Reserved ${item.quantity} unit(s) for order ${orderId}`,
           },
         });
       }
@@ -299,7 +304,8 @@ export class InventoryService {
   }
 
   /**
-   * Commit reservation into permanent physical deduction upon payment verification
+   * Commit reservation into permanent physical deduction upon payment verification.
+   * Uses atomic claim-before-decrement to prevent concurrent webhook/expiry double-decrements.
    */
   async commitReservation(orderId: string) {
     if (!this.prisma.isConnected) return;
@@ -309,7 +315,36 @@ export class InventoryService {
         where: { orderId, status: 'ACTIVE' },
       });
 
+      if (reservations.length === 0) {
+        const allForOrder = await tx.stockReservation.findMany({
+          where: { orderId },
+        });
+        const alreadyCommitted = allForOrder.some((r: any) => r.status === 'COMMITTED');
+        if (alreadyCommitted) {
+          this.logger.log(`Reservations for order ${orderId} already committed (idempotent).`);
+          return;
+        }
+        throw new ConflictException(
+          `Cannot commit stock for order ${orderId}: no ACTIVE stock reservations exist (expired or missing).`,
+        );
+      }
+
       for (const res of reservations) {
+        if (typeof tx.stockReservation.updateMany === 'function') {
+          const claimed = await tx.stockReservation.updateMany({
+            where: { id: res.id, status: 'ACTIVE' },
+            data: { status: 'COMMITTED' },
+          });
+          if (claimed.count === 0) {
+            continue;
+          }
+        } else {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { status: 'COMMITTED' },
+          });
+        }
+
         await tx.variantStock.update({
           where: {
             variantId_size: {
@@ -321,11 +356,6 @@ export class InventoryService {
             quantity: { decrement: res.quantity },
             reserved: { decrement: res.quantity },
           },
-        });
-
-        await tx.stockReservation.update({
-          where: { id: res.id },
-          data: { status: 'COMMITTED' },
         });
 
         await tx.inventoryMovement.create({
@@ -354,6 +384,21 @@ export class InventoryService {
       });
 
       for (const res of reservations) {
+        if (typeof tx.stockReservation.updateMany === 'function') {
+          const claimed = await tx.stockReservation.updateMany({
+            where: { id: res.id, status: 'ACTIVE' },
+            data: { status: 'RELEASED' },
+          });
+          if (claimed.count === 0) {
+            continue;
+          }
+        } else {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { status: 'RELEASED' },
+          });
+        }
+
         await tx.variantStock.update({
           where: {
             variantId_size: {
@@ -366,19 +411,65 @@ export class InventoryService {
           },
         });
 
-        await tx.stockReservation.update({
-          where: { id: res.id },
-          data: { status: 'RELEASED' },
+        await tx.inventoryMovement.create({
+          data: {
+            variantId: res.variantId,
+            size: res.size,
+            type: 'RELEASE',
+            quantity: 0,
+            referenceOrderId: orderId,
+            notes: `Released ${res.quantity} unit(s) reservation for order ${orderId}`,
+          },
+        });
+      }
+    });
+  }
+
+  /**
+   * Restock physically committed stock when a paid order is cancelled prior to shipment.
+   */
+  async restockCommittedOrder(orderId: string) {
+    if (!this.prisma.isConnected) return;
+
+    return this.prisma.$transaction(async (tx) => {
+      const committed = await tx.stockReservation.findMany({
+        where: { orderId, status: 'COMMITTED' },
+      });
+
+      for (const res of committed) {
+        if (typeof tx.stockReservation.updateMany === 'function') {
+          const claimed = await tx.stockReservation.updateMany({
+            where: { id: res.id, status: 'COMMITTED' },
+            data: { status: 'RELEASED' },
+          });
+          if (claimed.count === 0) continue;
+        } else {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { status: 'RELEASED' },
+          });
+        }
+
+        await tx.variantStock.update({
+          where: {
+            variantId_size: {
+              variantId: res.variantId,
+              size: res.size,
+            },
+          },
+          data: {
+            quantity: { increment: res.quantity },
+          },
         });
 
         await tx.inventoryMovement.create({
           data: {
             variantId: res.variantId,
             size: res.size,
-            type: 'RELEASE',
+            type: 'RETURN_RESTOCK',
             quantity: res.quantity,
             referenceOrderId: orderId,
-            notes: `Released expired/cancelled reservation for order ${orderId}`,
+            notes: `Restocked physical stock from cancelled paid order ${orderId}`,
           },
         });
       }
@@ -387,8 +478,7 @@ export class InventoryService {
 
   /**
    * Cron job method: auto-releases expired active stock reservations
-   * Decrements variantStock.reserved by quantity, sets status EXPIRED,
-   * and creates an inventoryMovement of type RELEASE.
+   * Claims atomically before decrementing reserved to eliminate races with payment commit.
    */
   async releaseExpiredReservations() {
     if (!this.prisma.isConnected) return { released: 0 };
@@ -402,7 +492,21 @@ export class InventoryService {
         },
       });
 
+      let releasedCount = 0;
       for (const res of expired) {
+        if (typeof tx.stockReservation.updateMany === 'function') {
+          const claimed = await tx.stockReservation.updateMany({
+            where: { id: res.id, status: "ACTIVE" },
+            data: { status: "EXPIRED" },
+          });
+          if (claimed.count === 0) continue;
+        } else {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { status: "EXPIRED" },
+          });
+        }
+
         await tx.variantStock.update({
           where: {
             variantId_size: {
@@ -415,24 +519,20 @@ export class InventoryService {
           },
         });
 
-        await tx.stockReservation.update({
-          where: { id: res.id },
-          data: { status: "EXPIRED" },
-        });
-
         await tx.inventoryMovement.create({
           data: {
             variantId: res.variantId,
             size: res.size,
             type: "RELEASE",
-            quantity: res.quantity,
+            quantity: 0,
             referenceOrderId: res.orderId,
-            notes: `Auto-released expired reservation for order ${res.orderId}`,
+            notes: `Auto-released ${res.quantity} unit(s) expired reservation for order ${res.orderId}`,
           },
         });
+        releasedCount += 1;
       }
 
-      return { released: expired.length };
+      return { released: releasedCount };
     });
   }
 
@@ -470,9 +570,9 @@ export class InventoryService {
             variantId: res.variantId,
             size: res.size,
             type: "RELEASE",
-            quantity: res.quantity,
+            quantity: 0,
             referenceOrderId: orderId,
-            notes: `Rollback reservation for failed order creation ${orderId}`,
+            notes: `Rollback reservation (${res.quantity} unit(s)) for failed order creation ${orderId}`,
           },
         });
       }

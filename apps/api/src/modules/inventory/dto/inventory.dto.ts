@@ -1,5 +1,4 @@
-import { IsString, IsNotEmpty, IsNumber, IsOptional, IsArray, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsNotEmpty, IsInt, Min, IsEnum, IsOptional } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { InventoryMovementType } from '@ateevibes/shared';
 
@@ -14,13 +13,12 @@ export class AdjustStockDto {
   @IsNotEmpty()
   size!: string;
 
-  @ApiProperty({ example: 5, description: 'Signed quantity change (e.g. +5 or -2)' })
-  @IsNumber()
+  @ApiProperty({ example: 5, description: 'Signed integer quantity change (e.g. +5 or -2)' })
+  @IsInt()
   quantityChange!: number;
 
   @ApiProperty({ enum: InventoryMovementType, example: InventoryMovementType.ADJUSTMENT })
-  @IsString()
-  @IsNotEmpty()
+  @IsEnum(InventoryMovementType)
   type!: InventoryMovementType;
 
   @ApiPropertyOptional({ example: 'Physical stocktake adjustment' })
@@ -41,7 +39,8 @@ export class ReceiveStockDto {
   size!: string;
 
   @ApiProperty({ example: 25 })
-  @IsNumber()
+  @IsInt()
+  @Min(1)
   quantity!: number;
 
   @ApiPropertyOptional({ example: 'PO-2026-001' })

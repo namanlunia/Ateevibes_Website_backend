@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { validate } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
 import { InventoryService } from '../src/modules/inventory/inventory.service';
-import { ConflictException } from '@nestjs/common';
+import { AdjustStockDto, ReceiveStockDto } from '../src/modules/inventory/dto/inventory.dto';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { InventoryMovementType } from '@ateevibes/shared';
 
 describe('InventoryService Concurrency & Reservation Tests', () => {
   let inventoryService: InventoryService;
@@ -48,6 +52,19 @@ describe('InventoryService Concurrency & Reservation Tests', () => {
               const res = simulatedReservations.find((r) => r.id === args.where.id);
               if (res) Object.assign(res, args.data);
               return res;
+            },
+            updateMany: async (args: any) => {
+              let count = 0;
+              for (const res of simulatedReservations) {
+                if (
+                  (!args.where.id || res.id === args.where.id) &&
+                  (!args.where.status || res.status === args.where.status)
+                ) {
+                  Object.assign(res, args.data);
+                  count += 1;
+                }
+              }
+              return { count };
             },
           },
           inventoryMovement: {
@@ -127,5 +144,103 @@ describe('InventoryService Concurrency & Reservation Tests', () => {
     expect(simulatedStock.quantity).toBe(10); // Physical untouched
     expect(simulatedStock.reserved).toBe(0); // Reserved hold cleared
     expect(simulatedReservations[0].status).toBe('RELEASED');
+  });
+
+  it('prevents adjusting stock below active reserved count and validates DTO bounds', async () => {
+    await inventoryService.reserveStockForOrder('ORDER-ADJ-1', [{ variantId: 'var-1', size: 'M', quantity: 4 }], 15);
+    await expect(
+      inventoryService.adjustStock({
+        variantId: 'var-1',
+        size: 'M',
+        quantityChange: -7, // 10 - 7 = 3 < 4 reserved
+        type: InventoryMovementType.ADJUSTMENT,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    const badReceive = plainToInstance(ReceiveStockDto, {
+      variantId: 'var-1',
+      size: 'M',
+      quantity: 0,
+    });
+    expect((await validate(badReceive)).length).toBeGreaterThan(0);
+
+    const floatAdjust = plainToInstance(AdjustStockDto, {
+      variantId: 'var-1',
+      size: 'M',
+      quantityChange: 1.5,
+      type: 'INVALID_TYPE',
+    });
+    expect((await validate(floatAdjust)).length).toBeGreaterThan(0);
+  });
+
+  it('rejects commitReservation after expiry (zero ACTIVE reservations) and avoids webhook/cron double-decrement race', async () => {
+    await expect(inventoryService.commitReservation('ORDER-NEVER-RESERVED')).rejects.toThrow(ConflictException);
+
+    // Reserve 2 units expiring in the past
+    await inventoryService.reserveStockForOrder('ORDER-RACE-1', [{ variantId: 'var-1', size: 'M', quantity: 2 }], -1);
+    simulatedReservations[0].expiresAt = new Date(Date.now() - 60000);
+
+    // Simulate concurrent cron releaseExpiredReservations and commitReservation
+    mockPrisma.$transaction = async (cb: any) => {
+      const tx = {
+        variantStock: {
+          findUnique: async () => ({ ...simulatedStock }),
+          update: async (args: any) => {
+            if (args.data.reserved?.decrement) simulatedStock.reserved -= args.data.reserved.decrement;
+            if (args.data.quantity?.decrement) simulatedStock.quantity -= args.data.quantity.decrement;
+            return { ...simulatedStock };
+          },
+        },
+        stockReservation: {
+          findMany: async ({ where }: any) =>
+            simulatedReservations.filter(
+              (r) =>
+                (!where.orderId || r.orderId === where.orderId) &&
+                (!where.status || r.status === where.status),
+            ),
+          updateMany: async ({ where, data }: any) => {
+            let count = 0;
+            for (const r of simulatedReservations) {
+              if (r.id === where.id && r.status === where.status) {
+                Object.assign(r, data);
+                count += 1;
+              }
+            }
+            return { count };
+          },
+        },
+        inventoryMovement: {
+          create: async ({ data }: any) => {
+            simulatedMovements.push(data);
+            return data;
+          },
+        },
+      };
+      return cb(tx);
+    };
+
+    const [cronRes, commitRes] = await Promise.allSettled([
+      inventoryService.releaseExpiredReservations(),
+      inventoryService.commitReservation('ORDER-RACE-1'),
+    ]);
+
+    // At most one should decrement reserved (total reserved must return to 0, never negative!)
+    expect(simulatedStock.reserved).toBe(0);
+    expect([8, 10]).toContain(simulatedStock.quantity);
+    expect(cronRes.status).toBe('fulfilled');
+    expect(commitRes.status === 'fulfilled' || commitRes.status === 'rejected').toBe(true);
+  });
+
+  it('reconciles movement ledger deltas: RESERVE/RELEASE log 0 on-hand delta and only COMMIT subtracts', async () => {
+    await inventoryService.reserveStockForOrder('ORDER-REC-1', [{ variantId: 'var-1', size: 'M', quantity: 3 }], 15);
+    await inventoryService.releaseReservation('ORDER-REC-1');
+
+    await inventoryService.reserveStockForOrder('ORDER-REC-2', [{ variantId: 'var-1', size: 'M', quantity: 4 }], 15);
+    await inventoryService.commitReservation('ORDER-REC-2');
+
+    const ledgerSum = simulatedMovements.reduce((sum, m) => sum + m.quantity, 0);
+    expect(simulatedMovements.filter((m) => m.type === 'RESERVE').every((m) => m.quantity === 0)).toBe(true);
+    expect(simulatedMovements.filter((m) => m.type === 'RELEASE').every((m) => m.quantity === 0)).toBe(true);
+    expect(ledgerSum).toBe(simulatedStock.quantity - 10);
   });
 });

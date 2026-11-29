@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { ConfigService } from '@nestjs/config';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Role } from '@ateevibes/shared';
 import * as crypto from 'crypto';
 
 describe('PaymentsService Signature & Webhook Tests', () => {
@@ -116,5 +118,70 @@ describe('PaymentsService Signature & Webhook Tests', () => {
     } finally {
       process.env.NODE_ENV = originalEnv;
     }
+  });
+
+  it('enforces order ownership and pending status on createRazorpayOrder and handles duplicate verify replay', async () => {
+    const jwtSvc = new JwtService({ secret: 'test_jwt_secret_must_be_at_least_32_characters_long_aaaa' });
+    const cfg = new ConfigService({
+      JWT_SECRET: 'test_jwt_secret_must_be_at_least_32_characters_long_aaaa',
+      RAZORPAY_KEY_ID: 'rzp_test_placeholder',
+      RAZORPAY_KEY_SECRET: 'rzp_secret_placeholder',
+    });
+
+    const authPrisma: any = {
+      isConnected: true,
+      order: {
+        findUnique: async ({ where }: any) => {
+          if (where.id === 'ATV-PAID') {
+            return { id: 'ATV-PAID', status: 'placed', paymentStatus: 'paid', grandTotal: 1299, customerId: 'cust-1', shippingAddress: { email: 'c1@test.com' } };
+          }
+          return { id: 'ATV-OWN-1', status: 'placed', paymentStatus: 'pending', grandTotal: 1299, customerId: 'cust-1', shippingAddress: { email: 'c1@test.com' } };
+        },
+        update: async () => ({ id: 'ATV-OWN-1', paymentStatus: 'paid' }),
+      },
+      payment: {
+        upsert: async () => ({ id: 'pay-ATV-OWN-1' }),
+        findFirst: async () => ({ id: 'pay-ATV-OWN-1', orderId: 'ATV-OWN-1', gatewayOrderId: 'order_sim_1', amount: 1299, order: { id: 'ATV-OWN-1', grandTotal: 1299 } }),
+        updateMany: async () => ({ count: 1 }),
+      },
+    };
+    const svc = new PaymentsService(authPrisma, cfg, mockInventoryService, jwtSvc);
+
+    // Missing auth & token -> Unauthorized
+    await expect(svc.createRazorpayOrder('ATV-OWN-1')).rejects.toThrow(UnauthorizedException);
+
+    // Different customer -> Forbidden
+    const otherUserJwt = jwtSvc.sign(
+      { sub: 'cust-other', email: 'other@test.com', role: Role.CUSTOMER },
+      { secret: 'test_jwt_secret_must_be_at_least_32_characters_long_aaaa', audience: 'ateevibes:user', issuer: 'ateevibes-api' },
+    );
+    await expect(svc.createRazorpayOrder('ATV-OWN-1', `Bearer ${otherUserJwt}`)).rejects.toThrow(ForbiddenException);
+
+    // Already paid -> BadRequest
+    const ownerJwt = jwtSvc.sign(
+      { sub: 'cust-1', email: 'c1@test.com', role: Role.CUSTOMER },
+      { secret: 'test_jwt_secret_must_be_at_least_32_characters_long_aaaa', audience: 'ateevibes:user', issuer: 'ateevibes-api' },
+    );
+    await expect(svc.createRazorpayOrder('ATV-PAID', `Bearer ${ownerJwt}`)).rejects.toThrow(BadRequestException);
+
+    // Valid owner -> succeeds
+    const res = await svc.createRazorpayOrder('ATV-OWN-1', `Bearer ${ownerJwt}`);
+    expect(res.gatewayOrderId).toBeDefined();
+
+    // Duplicate verify replay -> succeeds idempotently
+    const r1 = await paymentsService.verifyPaymentSignature({
+      orderId: 'ATV-2026-PAY',
+      razorpayOrderId: 'order_DAFk872Hkd',
+      razorpayPaymentId: 'pay_9821hdjkh2',
+      razorpaySignature: crypto.createHmac('sha256', testSecret).update('order_DAFk872Hkd|pay_9821hdjkh2').digest('hex'),
+    });
+    const r2 = await paymentsService.verifyPaymentSignature({
+      orderId: 'ATV-2026-PAY',
+      razorpayOrderId: 'order_DAFk872Hkd',
+      razorpayPaymentId: 'pay_9821hdjkh2',
+      razorpaySignature: crypto.createHmac('sha256', testSecret).update('order_DAFk872Hkd|pay_9821hdjkh2').digest('hex'),
+    });
+    expect(r1.success).toBe(true);
+    expect(r2.success).toBe(true);
   });
 });

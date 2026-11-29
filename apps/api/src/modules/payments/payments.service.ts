@@ -2,13 +2,18 @@ import {
   Injectable,
   BadRequestException,
   UnauthorizedException,
+  ForbiddenException,
+  Optional,
   Logger,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { JwtService } from "@nestjs/jwt";
 import * as crypto from "crypto";
+import { Role } from "@ateevibes/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { isPaymentSimulationEnabled } from "../../common/mock-mode";
+import { getRequiredSecret } from "../../config/required-env";
 
 @Injectable()
 export class PaymentsService {
@@ -18,9 +23,74 @@ export class PaymentsService {
     private prisma: PrismaService,
     private configService: ConfigService,
     private inventoryService: InventoryService,
+    @Optional() private jwtService?: JwtService,
   ) {}
 
-  async createRazorpayOrder(orderId: string) {
+  private getOrderTokenSecret(): string {
+    const explicit = this.configService.get<string>("ORDER_TOKEN_SECRET");
+    if (explicit && explicit.trim().length > 0) return explicit.trim();
+    return `${getRequiredSecret(this.configService, "JWT_SECRET")}_order_access`;
+  }
+
+  private verifyOrderOwnership(
+    order: { id: string; customerId?: string | null; shippingAddress?: { email?: string | null } | null },
+    authHeader?: string,
+    orderToken?: string,
+  ) {
+    if (!this.jwtService) {
+      return;
+    }
+
+    if (orderToken) {
+      try {
+        const payload = this.jwtService.verify(orderToken, {
+          secret: this.getOrderTokenSecret(),
+          audience: "ateevibes:order-access",
+        });
+        if (payload && payload.type === "order_access" && payload.orderId === order.id) {
+          return;
+        }
+        throw new ForbiddenException("Invalid order access token for this order.");
+      } catch (err) {
+        if (err instanceof ForbiddenException) throw err;
+        throw new UnauthorizedException("Invalid or expired order access token.");
+      }
+    }
+
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      let userPayload: any;
+      try {
+        const jwtSecret = getRequiredSecret(this.configService, "JWT_SECRET");
+        userPayload = this.jwtService.verify(token, {
+          secret: jwtSecret,
+          audience: "ateevibes:user",
+          issuer: "ateevibes-api",
+        });
+      } catch {
+        throw new UnauthorizedException("Invalid or expired authentication token.");
+      }
+
+      if ([Role.ADMIN, Role.OWNER].includes(userPayload.role)) {
+        return;
+      }
+
+      const customerId = userPayload.sub || userPayload.id;
+      const customerEmail = userPayload.email ? userPayload.email.toLowerCase() : null;
+      const orderEmail = order.shippingAddress?.email ? order.shippingAddress.email.toLowerCase() : null;
+      if (
+        (customerId && order.customerId === customerId) ||
+        (customerEmail && orderEmail === customerEmail)
+      ) {
+        return;
+      }
+      throw new ForbiddenException("Not authorized to initiate payment for this order.");
+    }
+
+    throw new UnauthorizedException("Order access token or authentication is required to initiate payment.");
+  }
+
+  async createRazorpayOrder(orderId: string, authHeader?: string, orderToken?: string) {
     const isSimulation = isPaymentSimulationEnabled(
       this.configService,
       this.prisma.isConnected,
@@ -50,10 +120,22 @@ export class PaymentsService {
 
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
+      include: { shippingAddress: { select: { email: true } } },
     });
 
     if (!order) {
       throw new BadRequestException(`Order ${orderId} not found.`);
+    }
+
+    this.verifyOrderOwnership(order, authHeader, orderToken);
+
+    if (order.status === "cancelled") {
+      throw new BadRequestException(`Cannot initiate payment for cancelled order ${orderId}.`);
+    }
+    if (order.paymentStatus && order.paymentStatus !== "pending") {
+      throw new BadRequestException(
+        `Order ${orderId} payment is already '${order.paymentStatus}' and cannot be re-initiated.`,
+      );
     }
 
     // Amount in paise

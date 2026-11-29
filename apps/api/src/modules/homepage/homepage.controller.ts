@@ -1,6 +1,7 @@
 import { Controller, Get, Put, Param, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { HomepageService } from './homepage.service';
+import { UpdateHomepageSectionDto } from './dto/update-homepage-section.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -26,7 +27,7 @@ export class HomepageController {
   @ApiOperation({ summary: 'Update homepage section visibility and configuration' })
   async updateSection(
     @Param('key') key: string,
-    @Body() body: { title?: string; subtitle?: string; isVisible?: boolean; configJson?: any },
+    @Body() body: UpdateHomepageSectionDto,
   ) {
     return this.homepageService.updateSection(key, body);
   }

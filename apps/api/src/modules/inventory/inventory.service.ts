@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdjustStockDto, ReceiveStockDto } from './dto/inventory.dto';
 import { runWithDeadlockRetry } from '../../common/prisma/retry-deadlock';
@@ -27,56 +28,120 @@ export class InventoryService {
     const page = Math.max(1, Number(query?.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
     const skip = (page - 1) * limit;
+    const search = query?.search?.trim() || '';
 
-    const variants = await this.prisma.productVariant.findMany({
-      where: query?.search
-        ? {
-            OR: [
-              { sku: { contains: query.search, mode: 'insensitive' } },
-              { colourName: { contains: query.search, mode: 'insensitive' } },
-              { product: { name: { contains: query.search, mode: 'insensitive' } } },
-            ],
-          }
-        : undefined,
-      include: {
-        product: { select: { id: true, name: true, pno: true, status: true } },
-        stockLevels: true,
-      },
-    });
+    if (query?.lowStockOnly && typeof (this.prisma as any).$queryRaw === 'function') {
+      const pattern = `%${search}%`;
+      const searchFilter = search
+        ? Prisma.sql`AND (pv."sku" ILIKE ${pattern} OR pv."colourName" ILIKE ${pattern} OR p."name" ILIKE ${pattern})`
+        : Prisma.empty;
 
-    const results = variants.flatMap((v) =>
-      v.stockLevels.map((sl) => {
-        const availableToSell = Math.max(0, sl.quantity - sl.reserved);
-        const isLowStock = availableToSell <= sl.lowStockThreshold && availableToSell > 0;
-        const isOutOfStock = availableToSell === 0;
+      const countRows = await (this.prisma as any).$queryRaw<Array<{ total: bigint | number }>>`
+        SELECT COUNT(*)::bigint AS total
+        FROM "VariantStock" vs
+        JOIN "ProductVariant" pv ON pv."id" = vs."variantId"
+        JOIN "Product" p ON p."id" = pv."productId"
+        WHERE (vs."quantity" - vs."reserved") <= vs."lowStockThreshold"
+        ${searchFilter}
+      `;
+      const total = Number(countRows?.[0]?.total ?? 0);
 
+      const rows = await (this.prisma as any).$queryRaw<any[]>`
+        SELECT
+          vs."id" AS id,
+          pv."id" AS "variantId",
+          p."id" AS "productId",
+          p."name" AS "productName",
+          p."pno" AS pno,
+          pv."sku" AS sku,
+          pv."colourName" AS "colourName",
+          pv."hex" AS hex,
+          vs."size" AS size,
+          vs."quantity" AS "onHand",
+          vs."reserved" AS reserved,
+          vs."lowStockThreshold" AS "lowStockThreshold",
+          vs."updatedAt" AS "updatedAt"
+        FROM "VariantStock" vs
+        JOIN "ProductVariant" pv ON pv."id" = vs."variantId"
+        JOIN "Product" p ON p."id" = pv."productId"
+        WHERE (vs."quantity" - vs."reserved") <= vs."lowStockThreshold"
+        ${searchFilter}
+        ORDER BY (vs."quantity" - vs."reserved") ASC, pv."sku" ASC, vs."size" ASC
+        LIMIT ${limit} OFFSET ${skip}
+      `;
+
+      const items = rows.map((r: any) => {
+        const availableToSell = Math.max(0, Number(r.onHand) - Number(r.reserved));
         return {
-          id: sl.id,
-          variantId: v.id,
-          productId: v.product.id,
-          productName: v.product.name,
-          pno: v.product.pno,
-          sku: v.sku,
-          colourName: v.colourName,
-          hex: v.hex,
-          size: sl.size,
-          onHand: sl.quantity,
-          reserved: sl.reserved,
+          ...r,
+          onHand: Number(r.onHand),
+          reserved: Number(r.reserved),
           availableToSell,
-          lowStockThreshold: sl.lowStockThreshold,
-          isLowStock,
-          isOutOfStock,
-          updatedAt: sl.updatedAt,
+          lowStockThreshold: Number(r.lowStockThreshold),
+          isLowStock: availableToSell <= Number(r.lowStockThreshold) && availableToSell > 0,
+          isOutOfStock: availableToSell === 0,
         };
+      });
+
+      return {
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+    }
+
+    const where = search
+      ? {
+          variant: {
+            OR: [
+              { sku: { contains: search, mode: 'insensitive' as const } },
+              { colourName: { contains: search, mode: 'insensitive' as const } },
+              { product: { name: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          },
+        }
+      : undefined;
+
+    const [stockRows, total] = await this.prisma.$transaction([
+      this.prisma.variantStock.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: [{ updatedAt: 'desc' }, { size: 'asc' }],
+        include: {
+          variant: {
+            include: {
+              product: { select: { id: true, name: true, pno: true, status: true } },
+            },
+          },
+        },
       }),
-    );
+      this.prisma.variantStock.count({ where }),
+    ]);
 
-    const filtered = query?.lowStockOnly
-      ? results.filter((r) => r.isLowStock || r.isOutOfStock)
-      : results;
-
-    const total = filtered.length;
-    const items = filtered.slice(skip, skip + limit);
+    const items = stockRows.map((sl: any) => {
+      const availableToSell = Math.max(0, sl.quantity - sl.reserved);
+      return {
+        id: sl.id,
+        variantId: sl.variantId,
+        productId: sl.variant.product.id,
+        productName: sl.variant.product.name,
+        pno: sl.variant.product.pno,
+        sku: sl.variant.sku,
+        colourName: sl.variant.colourName,
+        hex: sl.variant.hex,
+        size: sl.size,
+        onHand: sl.quantity,
+        reserved: sl.reserved,
+        availableToSell,
+        lowStockThreshold: sl.lowStockThreshold,
+        isLowStock: availableToSell <= sl.lowStockThreshold && availableToSell > 0,
+        isOutOfStock: availableToSell === 0,
+        updatedAt: sl.updatedAt,
+      };
+    });
 
     return {
       items,
@@ -89,9 +154,10 @@ export class InventoryService {
 
   async getMovements(limit = 50) {
     if (!this.prisma.isConnected) return [];
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
 
     return this.prisma.inventoryMovement.findMany({
-      take: limit,
+      take: safeLimit,
       orderBy: { createdAt: 'desc' },
       include: {
         variant: {

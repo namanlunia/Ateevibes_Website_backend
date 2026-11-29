@@ -6,6 +6,7 @@ export class AnalyticsService {
   constructor(private prisma: PrismaService) {}
 
   async getOverviewMetrics(days = 30) {
+    const safeDays = Math.min(365, Math.max(1, Number(days) || 30));
     if (!this.prisma.isConnected) {
       return {
         grossRevenue: 148500,
@@ -23,7 +24,7 @@ export class AnalyticsService {
     }
 
     const sinceDate = new Date();
-    sinceDate.setDate(sinceDate.getDate() - days);
+    sinceDate.setDate(sinceDate.getDate() - safeDays);
 
     const [orderGroups, recentOrders, variantStocks, openTickets, topItems] = await Promise.all([
       this.prisma.order.groupBy({

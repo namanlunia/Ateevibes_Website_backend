@@ -93,9 +93,9 @@ export class ProductsService {
     return {
       items: items.map(this.formatProduct),
       total,
-      page: query.page,
-      limit: query.limit,
-      totalPages: Math.ceil(total / query.limit),
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
     };
   }
 
@@ -145,6 +145,7 @@ export class ProductsService {
 
   async findBestsellers(limit = 8) {
     if (!this.prisma.isConnected) return [];
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 8));
 
     const products = await this.prisma.product.findMany({
       where: {
@@ -154,7 +155,7 @@ export class ProductsService {
           { popularity: { gte: 85 } },
         ],
       },
-      take: limit,
+      take: safeLimit,
       orderBy: { popularity: 'desc' },
       include: {
         category: true,
@@ -168,13 +169,14 @@ export class ProductsService {
 
   async findNewArrivals(limit = 8) {
     if (!this.prisma.isConnected) return [];
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 8));
 
     const products = await this.prisma.product.findMany({
       where: {
         status: 'active',
         badges: { has: 'New' },
       },
-      take: limit,
+      take: safeLimit,
       orderBy: { createdAt: 'desc' },
       include: {
         category: true,
@@ -188,6 +190,7 @@ export class ProductsService {
 
   async findRelated(productId: string, limit = 4) {
     if (!this.prisma.isConnected) return [];
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 4));
 
     const current = await this.prisma.product.findUnique({ where: { id: productId } });
     if (!current) return [];
@@ -198,7 +201,7 @@ export class ProductsService {
         status: 'active',
         categoryId: current.categoryId,
       },
-      take: limit,
+      take: safeLimit,
       include: {
         category: true,
         subCategory: true,

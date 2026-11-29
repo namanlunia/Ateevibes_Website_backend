@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { SupportService } from './support.service';
 import { CreateTicketDto } from './dto/create-ticket.dto';
+import { AdminReplyTicketDto } from './dto/reply-ticket.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -59,12 +60,7 @@ export class SupportController {
   async addReply(
     @Param('id') id: string,
     @CurrentUser('name') staffName: string,
-    @Body()
-    body: {
-      message: string;
-      isInternalNote: boolean;
-      statusUpdate?: string;
-    },
+    @Body() body: AdminReplyTicketDto,
   ) {
     return this.supportService.addMessage(id, {
       senderType: 'STAFF',

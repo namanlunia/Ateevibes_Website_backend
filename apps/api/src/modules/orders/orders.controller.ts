@@ -11,12 +11,13 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { OrdersService } from './orders.service';
+import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
-import { Role, OrderStatus } from '@ateevibes/shared';
+import { Role } from '@ateevibes/shared';
 
 @ApiTags('Orders')
 @Controller('orders')
@@ -83,7 +84,7 @@ export class OrdersController {
   @ApiOperation({ summary: 'Update order fulfilment and status transition' })
   async updateStatus(
     @Param('id') id: string,
-    @Body() body: { status: OrderStatus; note?: string },
+    @Body() body: UpdateOrderStatusDto,
   ) {
     return this.ordersService.updateStatus(id, body.status, body.note);
   }

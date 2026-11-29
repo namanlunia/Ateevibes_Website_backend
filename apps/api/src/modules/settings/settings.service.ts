@@ -36,9 +36,10 @@ export class SettingsService {
 
   async getAuditLogs(limit = 50) {
     if (!this.prisma.isConnected) return [];
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
 
     return this.prisma.auditLog.findMany({
-      take: limit,
+      take: safeLimit,
       orderBy: { createdAt: 'desc' },
     });
   }

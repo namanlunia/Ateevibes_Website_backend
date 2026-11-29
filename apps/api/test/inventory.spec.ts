@@ -243,4 +243,49 @@ describe('InventoryService Concurrency & Reservation Tests', () => {
     expect(simulatedMovements.filter((m) => m.type === 'RELEASE').every((m) => m.quantity === 0)).toBe(true);
     expect(ledgerSum).toBe(simulatedStock.quantity - 10);
   });
+
+  it('executes the real atomic $executeRaw SQL path when available on transaction', async () => {
+    let rawSqlCalls = 0;
+    const rawPrisma: any = {
+      isConnected: true,
+      $transaction: async (cb: any) => {
+        const tx = {
+          $executeRaw: async (_strings: TemplateStringsArray, qty: number) => {
+            rawSqlCalls += 1;
+            if (simulatedStock.quantity - simulatedStock.reserved >= qty) {
+              simulatedStock.reserved += qty;
+              return 1;
+            }
+            return 0;
+          },
+          variantStock: {
+            findUnique: async () => ({ ...simulatedStock }),
+          },
+          stockReservation: {
+            create: async ({ data }: any) => {
+              simulatedReservations.push(data);
+              return data;
+            },
+          },
+          inventoryMovement: {
+            create: async ({ data }: any) => {
+              simulatedMovements.push(data);
+              return data;
+            },
+          },
+        };
+        return cb(tx);
+      },
+    };
+    const svc = new InventoryService(rawPrisma);
+    const ok = await svc.reserveStockForOrder('ORDER-RAW-1', [{ variantId: 'var-1', size: 'M', quantity: 4 }], 15);
+    expect(ok.success).toBe(true);
+    expect(rawSqlCalls).toBe(1);
+    expect(simulatedStock.reserved).toBe(4);
+
+    await expect(
+      svc.reserveStockForOrder('ORDER-RAW-2', [{ variantId: 'var-1', size: 'M', quantity: 8 }], 15),
+    ).rejects.toThrow(ConflictException);
+    expect(rawSqlCalls).toBe(2);
+  });
 });

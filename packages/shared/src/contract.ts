@@ -88,14 +88,15 @@ export interface ComputeTotalsResult {
 
 export function computeShippingAndTotals(input: ComputeTotalsInput): ComputeTotalsResult {
   const { subtotal, discount, isCod, isExpress } = input;
-  const netSubtotal = Math.max(0, subtotal - discount);
+  const round2 = (value: number) => Math.round(value * 100) / 100;
+  const netSubtotal = round2(Math.max(0, subtotal - discount));
   const isFreeStandard = netSubtotal >= FREE_SHIPPING_THRESHOLD;
   const shipping = isExpress
     ? (isFreeStandard ? EXPRESS_SURCHARGE : STANDARD_SHIPPING_FEE + EXPRESS_SURCHARGE)
     : (isFreeStandard ? 0 : STANDARD_SHIPPING_FEE);
   const codFee = isCod ? COD_FEE : 0;
-  const grandTotal = netSubtotal + shipping + codFee;
-  const amountToFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - netSubtotal);
+  const grandTotal = round2(netSubtotal + shipping + codFee);
+  const amountToFreeShipping = round2(Math.max(0, FREE_SHIPPING_THRESHOLD - netSubtotal));
 
   return {
     netSubtotal,

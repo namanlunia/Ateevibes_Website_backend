@@ -210,6 +210,7 @@ export class InventoryService {
     orderId: string,
     items: { variantId: string; size: string; quantity: number }[],
     expiresInMinutes = 15,
+    txClient?: any,
   ) {
     if (!this.prisma.isConnected) return { success: true };
 
@@ -222,7 +223,7 @@ export class InventoryService {
       return a.size.localeCompare(b.size);
     });
 
-    return this.prisma.$transaction(async (tx) => {
+    const runInTx = async (tx: any) => {
       for (const item of sortedItems) {
         let affectedCount = 1;
         if (typeof tx.$executeRaw === 'function') {
@@ -300,7 +301,12 @@ export class InventoryService {
       }
 
       return { success: true, expiresAt };
-    });
+    };
+
+    if (txClient) {
+      return runInTx(txClient);
+    }
+    return this.prisma.$transaction(runInTx);
   }
 
   /**

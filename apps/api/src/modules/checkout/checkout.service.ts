@@ -8,10 +8,12 @@ import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../../prisma/prisma.service";
 import { InventoryService } from "../inventory/inventory.service";
+import * as crypto from "crypto";
 import { QuoteCheckoutDto, CreateOrderDto } from "./dto/checkout.dto";
 import {
   PaymentMethod,
   PROMO_CODES,
+  MAX_QTY_PER_LINE,
   computeShippingAndTotals,
 } from "@ateevibes/shared";
 import { serializeOrder } from "../../common/serialize-order";
@@ -28,12 +30,27 @@ export class CheckoutService {
     private jwtService?: JwtService,
   ) {}
 
+  private getOrderTokenSecret(): string {
+    const explicit = this.configService?.get<string>("ORDER_TOKEN_SECRET");
+    if (explicit && explicit.trim().length > 0) {
+      return explicit.trim();
+    }
+    if (this.configService) {
+      return `${getRequiredSecret(this.configService, "JWT_SECRET")}_order_access`;
+    }
+    throw new BadRequestException("JWT_SECRET or ORDER_TOKEN_SECRET is required.");
+  }
+
   private resolveCustomerId(explicitCustomerId?: string, authHeader?: string): string | undefined {
     if (explicitCustomerId) return explicitCustomerId;
     if (authHeader && authHeader.startsWith("Bearer ") && this.jwtService && this.configService) {
       try {
         const secret = getRequiredSecret(this.configService, "JWT_SECRET");
-        const payload = this.jwtService.verify(authHeader.slice(7).trim(), { secret });
+        const payload = this.jwtService.verify(authHeader.slice(7).trim(), {
+          secret,
+          audience: "ateevibes:user",
+          issuer: "ateevibes-api",
+        });
         return payload?.sub || payload?.id || undefined;
       } catch {
         return undefined;
@@ -92,6 +109,14 @@ export class CheckoutService {
     const resolvedCustomerId = this.resolveCustomerId(customerId, authHeader);
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException("Checkout items cannot be empty.");
+    }
+
+    for (const item of dto.items) {
+      if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > MAX_QTY_PER_LINE) {
+        throw new BadRequestException(
+          `Quantity must be an integer between 1 and ${MAX_QTY_PER_LINE}.`,
+        );
+      }
     }
 
     let subtotal = 0;
@@ -192,8 +217,8 @@ export class CheckoutService {
             const val = Number(couponRecord.discountValue);
             const rawDiscount =
               couponRecord.discountType === "FIXED"
-                ? Math.min(subtotal, val)
-                : Math.round((subtotal * val) / 100);
+                ? Math.min(subtotal, Math.round(val * 100) / 100)
+                : Math.round(subtotal * val) / 100;
             discount =
               couponRecord.maxDiscount != null
                 ? Math.min(rawDiscount, Number(couponRecord.maxDiscount))
@@ -215,7 +240,7 @@ export class CheckoutService {
         }
 
         if (isEligible) {
-          discount = Math.round((subtotal * promoDef.pct) / 100);
+          discount = Math.round(subtotal * promoDef.pct) / 100;
           promoApplied = cleanPromo;
         }
       }
@@ -285,9 +310,6 @@ export class CheckoutService {
       }
     }
 
-    const orderId = `ATV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-
-    // Calculate delivery date estimate
     const deliveryDate = new Date();
     deliveryDate.setDate(deliveryDate.getDate() + (dto.isExpress ? 3 : 5));
     const estimatedDeliveryDate = deliveryDate.toLocaleDateString("en-IN", {
@@ -296,32 +318,27 @@ export class CheckoutService {
       year: "numeric",
     });
 
-    // Concurrency-safe atomic stock reservation
-    await this.inventoryService.reserveStockForOrder(
-      orderId,
-      dto.items.map((i) => ({
-        variantId: i.variantId,
-        size: i.size,
-        quantity: i.quantity,
-      })),
-      15, // 15 minutes reservation window
-    );
+    const reserveItems = dto.items.map((i) => ({
+      variantId: i.variantId,
+      size: i.size,
+      quantity: i.quantity,
+    }));
 
-    if (!this.prisma.isConnected) {
-      // Mocked response for demo when db not connected
-      const orderTokenSecret =
-        this.configService?.get<string>("ORDER_TOKEN_SECRET") ||
-        `${this.configService?.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
-      const orderToken = this.jwtService
+    const signOrderToken = (createdOrderId: string) =>
+      this.jwtService
         ? this.jwtService.sign(
-            { orderId, type: "order_access" },
+            { orderId: createdOrderId, type: "order_access" },
             {
-              secret: orderTokenSecret,
+              secret: this.getOrderTokenSecret(),
               audience: "ateevibes:order-access",
               expiresIn: "24h",
             },
           )
         : undefined;
+
+    if (!this.prisma.isConnected) {
+      const orderId = `ATV-${new Date().getFullYear()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+      await this.inventoryService.reserveStockForOrder(orderId, reserveItems, 15);
       return {
         id: orderId,
         status: "placed",
@@ -334,108 +351,123 @@ export class CheckoutService {
         paymentStatus: isCod ? "pending" : "paid",
         estimatedDeliveryDate,
         items: quote.items,
-        orderToken,
+        orderToken: signOrderToken(orderId),
       };
     }
 
-    try {
-      if (
-        quote.promoApplied &&
-        typeof this.prisma?.coupon?.findUnique === "function" &&
-        typeof this.prisma?.coupon?.updateMany === "function"
-      ) {
-        const couponRow = await this.prisma.coupon.findUnique({ where: { code: quote.promoApplied } });
-        if (couponRow) {
-          const updated = await this.prisma.coupon.updateMany({
-            where: {
-              code: quote.promoApplied,
-              isActive: true,
-              timesUsed: { lt: couponRow.usageLimit },
-            },
-            data: { timesUsed: { increment: 1 } },
-          });
-          if (updated.count === 0) {
-            throw new BadRequestException(`Promo code ${quote.promoApplied} usage limit reached.`);
+    const MAX_ORDER_ID_ATTEMPTS = 3;
+    for (let attempt = 1; attempt <= MAX_ORDER_ID_ATTEMPTS; attempt++) {
+      const orderId = `ATV-${new Date().getFullYear()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+      let usedExternalReservation = false;
+
+      try {
+        const executeOrderCreation = async (db: any, txForReserve?: any) => {
+          await this.inventoryService.reserveStockForOrder(orderId, reserveItems, 15, txForReserve);
+
+          if (
+            quote.promoApplied &&
+            typeof db?.coupon?.findUnique === "function" &&
+            typeof db?.coupon?.updateMany === "function"
+          ) {
+            const couponRow = await db.coupon.findUnique({ where: { code: quote.promoApplied } });
+            if (couponRow) {
+              const updated = await db.coupon.updateMany({
+                where: {
+                  code: quote.promoApplied,
+                  isActive: true,
+                  timesUsed: { lt: couponRow.usageLimit },
+                },
+                data: { timesUsed: { increment: 1 } },
+              });
+              if (updated.count === 0) {
+                throw new BadRequestException(`Promo code ${quote.promoApplied} usage limit reached.`);
+              }
+            }
           }
+
+          return db.order.create({
+            data: {
+              id: orderId,
+              customerId: resolvedCustomerId,
+              status: "placed",
+              subtotal: quote.subtotal,
+              discount: quote.discount,
+              shippingFee: quote.shipping,
+              codFee: quote.codFee,
+              grandTotal: quote.grandTotal,
+              promoCode: quote.promoApplied,
+              paymentMethod: dto.paymentMethod as any,
+              paymentStatus: "pending",
+              estimatedDeliveryDate,
+              shippingAddress: {
+                create: {
+                  fullName: dto.shippingAddress.fullName,
+                  phone: dto.shippingAddress.phone,
+                  email: dto.shippingAddress.email,
+                  addressLine1: dto.shippingAddress.addressLine1,
+                  addressLine2: dto.shippingAddress.addressLine2,
+                  landmark: dto.shippingAddress.landmark,
+                  city: dto.shippingAddress.city,
+                  state: dto.shippingAddress.state,
+                  pincode: dto.shippingAddress.pincode,
+                },
+              },
+              items: {
+                create: quote.items.map((i: any) => ({
+                  productId: i.productId,
+                  variantId: i.variantId,
+                  sku: `${i.productId}-${i.size}`,
+                  productName: i.productName,
+                  colourName: i.colourName,
+                  size: i.size,
+                  unitPrice: i.unitPrice,
+                  quantity: i.quantity,
+                  subtotal: i.lineTotal,
+                })),
+              },
+              payments: {
+                create: {
+                  id: `pay-${orderId}`,
+                  amount: quote.grandTotal,
+                  currency: "INR",
+                  status: "pending",
+                },
+              },
+            },
+            include: {
+              items: true,
+              shippingAddress: true,
+            },
+          });
+        };
+
+        let order: any;
+        if (typeof (this.prisma as any).$transaction === "function") {
+          order = await (this.prisma as any).$transaction((tx: any) =>
+            executeOrderCreation(tx, tx),
+          );
+        } else {
+          usedExternalReservation = true;
+          order = await executeOrderCreation(this.prisma, undefined);
         }
+
+        this.logger.log(`Order ${order.id} created with atomic stock reservations for ${dto.items.length} items.`);
+        return {
+          ...serializeOrder(order),
+          orderToken: signOrderToken(order.id),
+        };
+      } catch (err: any) {
+        if (usedExternalReservation && typeof this.inventoryService.releaseReservationForCreatedOrder === "function") {
+          await this.inventoryService.releaseReservationForCreatedOrder(orderId);
+        }
+        if (err?.code === "P2002" && attempt < MAX_ORDER_ID_ATTEMPTS) {
+          this.logger.warn(`Order ID collision on ${orderId} (attempt ${attempt}), retrying.`);
+          continue;
+        }
+        this.logger.error(`Order creation failed for ${orderId}: ${err.message}`);
+        throw err;
       }
-
-      const order = await this.prisma.order.create({
-        data: {
-          id: orderId,
-          customerId: resolvedCustomerId,
-          status: "placed",
-          subtotal: quote.subtotal,
-          discount: quote.discount,
-          shippingFee: quote.shipping,
-          codFee: quote.codFee,
-          grandTotal: quote.grandTotal,
-          promoCode: quote.promoApplied,
-          paymentMethod: dto.paymentMethod as any,
-          paymentStatus: "pending",
-          estimatedDeliveryDate,
-          shippingAddress: {
-            create: {
-              fullName: dto.shippingAddress.fullName,
-              phone: dto.shippingAddress.phone,
-              email: dto.shippingAddress.email,
-              addressLine1: dto.shippingAddress.addressLine1,
-              addressLine2: dto.shippingAddress.addressLine2,
-              landmark: dto.shippingAddress.landmark,
-              city: dto.shippingAddress.city,
-              state: dto.shippingAddress.state,
-              pincode: dto.shippingAddress.pincode,
-            },
-          },
-          items: {
-            create: quote.items.map((i: any) => ({
-              productId: i.productId,
-              variantId: i.variantId,
-              sku: `${i.productId}-${i.size}`,
-              productName: i.productName,
-              colourName: i.colourName,
-              size: i.size,
-              unitPrice: i.unitPrice,
-              quantity: i.quantity,
-              subtotal: i.lineTotal,
-            })),
-          },
-          payments: {
-            create: {
-              amount: quote.grandTotal,
-              currency: "INR",
-              status: "pending",
-            },
-          },
-        },
-        include: {
-          items: true,
-          shippingAddress: true,
-        },
-      });
-
-      this.logger.log(`Order ${order.id} created with atomic stock reservations for ${dto.items.length} items.`);
-      const orderTokenSecret =
-        this.configService?.get<string>("ORDER_TOKEN_SECRET") ||
-        `${this.configService?.get<string>("JWT_SECRET") || "ateevibes_super_secret_jwt_key_2026"}_order_access`;
-      const orderToken = this.jwtService
-        ? this.jwtService.sign(
-            { orderId: order.id, type: "order_access" },
-            {
-              secret: orderTokenSecret,
-              audience: "ateevibes:order-access",
-              expiresIn: "24h",
-            },
-          )
-        : undefined;
-      return {
-        ...serializeOrder(order),
-        orderToken,
-      };
-    } catch (err: any) {
-      this.logger.error(`Order creation failed for ${orderId}: ${err.message}. Rolling back stock reservation.`);
-      await this.inventoryService.releaseReservationForCreatedOrder(orderId);
-      throw err;
     }
+    throw new BadRequestException("Could not allocate a unique order reference. Please retry.");
   }
 }

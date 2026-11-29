@@ -23,6 +23,7 @@ export const InventoryPage: React.FC = () => {
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const adjustModalRef = useDialogModal<HTMLDivElement>(Boolean(selectedStock), () => {
     if (!isSubmitting) {
@@ -33,6 +34,7 @@ export const InventoryPage: React.FC = () => {
 
   const fetchInventory = useCallback(() => {
     setIsLoading(true);
+    setLoadError(null);
     const params = new URLSearchParams();
     if (debouncedSearch) params.append('search', debouncedSearch);
     if (lowStockOnly) params.append('lowStockOnly', 'true');
@@ -46,7 +48,7 @@ export const InventoryPage: React.FC = () => {
         setLevels(items);
         setMovements(movementsData || []);
       })
-      .catch((err) => console.error('Failed to load inventory data:', err))
+      .catch(() => setLoadError('Failed to load inventory data.'))
       .finally(() => setIsLoading(false));
   }, [debouncedSearch, lowStockOnly]);
 
@@ -88,6 +90,11 @@ export const InventoryPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {loadError}
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

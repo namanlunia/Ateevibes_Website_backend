@@ -11,15 +11,17 @@ export const SupportPage: React.FC = () => {
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchTickets = () => {
     setIsLoading(true);
+    setLoadError(null);
     apiClient<SupportTicket[] | { items: SupportTicket[] }>('support/admin/tickets')
       .then((data) => {
         const items = Array.isArray(data) ? data : (data?.items || []);
         setTickets(items);
       })
-      .catch((err) => console.error('Failed to load tickets:', err))
+      .catch(() => setLoadError('Failed to load tickets.'))
       .finally(() => setIsLoading(false));
   };
 
@@ -63,6 +65,11 @@ export const SupportPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {loadError}
+        </div>
+      )}
       {/* Header */}
       <div>
         <h2 className="font-serif text-2xl sm:text-3xl font-normal text-obsidian">Customer Service & Inquiries</h2>

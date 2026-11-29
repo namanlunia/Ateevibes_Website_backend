@@ -19,16 +19,23 @@ import { AnalyticsSummary } from '../types';
 export const OverviewPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoadError(null);
     apiClient<AnalyticsSummary>('admin/analytics/overview?days=30')
       .then(setData)
-      .catch((err) => console.error('Failed to load metrics:', err))
+      .catch(() => setLoadError('Failed to load metrics.'))
       .finally(() => setIsLoading(false));
   }, []);
 
   return (
     <div className="space-y-8">
+      {loadError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {loadError}
+        </div>
+      )}
       {/* Welcome banner */}
       <div className="p-6 rounded-2xl bg-obsidian text-ivory border border-sandstone/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-luxury">
         <div>

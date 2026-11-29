@@ -25,6 +25,7 @@ export const CollectionsPage: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -34,13 +35,14 @@ export const CollectionsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    setLoadError(null);
     apiClient<{ hero?: any; sections?: any[] }>('homepage')
       .then((res) => {
         if (res?.hero) {
           setHero((prev) => ({ ...prev, ...res.hero }));
         }
       })
-      .catch((err) => console.error('Failed to load homepage CMS:', err));
+      .catch(() => setLoadError('Failed to load homepage CMS.'));
   }, []);
 
   const handleToggleSection = async (key: string) => {
@@ -74,6 +76,11 @@ export const CollectionsPage: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {loadError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {loadError}
+        </div>
+      )}
       {saveError && (
         <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
           {saveError}

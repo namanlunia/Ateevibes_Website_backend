@@ -20,6 +20,7 @@ export const OrdersPage: React.FC = () => {
   const [trackingNumber, setTrackingNumber] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const orderModalRef = useDialogModal<HTMLDivElement>(
@@ -37,6 +38,7 @@ export const OrdersPage: React.FC = () => {
 
   const fetchOrders = useCallback(() => {
     setIsLoading(true);
+    setLoadError(null);
     const params = new URLSearchParams();
     if (statusFilter) params.append('status', statusFilter);
     if (debouncedSearch) params.append('search', debouncedSearch);
@@ -44,7 +46,7 @@ export const OrdersPage: React.FC = () => {
 
     apiClient<{ items: Order[] }>(`orders/admin/all?${params.toString()}`)
       .then((res) => setOrders(res.items || []))
-      .catch((err) => console.error('Failed to load orders:', err))
+      .catch(() => setLoadError('Failed to load orders.'))
       .finally(() => setIsLoading(false));
   }, [statusFilter, debouncedSearch]);
 
@@ -99,6 +101,11 @@ export const OrdersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          {loadError}
+        </div>
+      )}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

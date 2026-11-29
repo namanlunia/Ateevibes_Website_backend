@@ -335,6 +335,38 @@ async function main() {
   }
   console.log("✓ Seeded store settings");
 
+  // 4b. Coupons (matches PROMO_CODES contract)
+  const coupons = [
+    {
+      code: "ATEE10",
+      discountType: "PERCENTAGE",
+      discountValue: 10,
+      minCartValue: 0,
+      usageLimit: 100000,
+      isActive: true,
+    },
+    {
+      code: "WELCOME15",
+      discountType: "PERCENTAGE",
+      discountValue: 15,
+      minCartValue: 0,
+      usageLimit: 10000,
+      isActive: true,
+    },
+  ];
+  for (const coupon of coupons) {
+    await prisma.coupon.upsert({
+      where: { code: coupon.code },
+      update: {
+        discountType: coupon.discountType,
+        discountValue: coupon.discountValue,
+        isActive: coupon.isActive,
+      },
+      create: coupon,
+    });
+  }
+  console.log("✓ Seeded promo coupons (ATEE10, WELCOME15)");
+
   // 5. Supplier
   await prisma.supplier.upsert({
     where: { id: "sup-mumbai-01" },

@@ -15,6 +15,7 @@ import {
   computeShippingAndTotals,
 } from "@ateevibes/shared";
 import { serializeOrder } from "../../common/serialize-order";
+import { getRequiredSecret } from "../../config/required-env";
 
 @Injectable()
 export class CheckoutService {
@@ -26,6 +27,20 @@ export class CheckoutService {
     private configService?: ConfigService,
     private jwtService?: JwtService,
   ) {}
+
+  private resolveCustomerId(explicitCustomerId?: string, authHeader?: string): string | undefined {
+    if (explicitCustomerId) return explicitCustomerId;
+    if (authHeader && authHeader.startsWith("Bearer ") && this.jwtService && this.configService) {
+      try {
+        const secret = getRequiredSecret(this.configService, "JWT_SECRET");
+        const payload = this.jwtService.verify(authHeader.slice(7).trim(), { secret });
+        return payload?.sub || payload?.id || undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
 
   async hasPriorNonCancelledOrder(params: {
     customerId?: string;
@@ -73,7 +88,8 @@ export class CheckoutService {
     return !!priorOrder;
   }
 
-  async calculateQuote(dto: QuoteCheckoutDto, customerId?: string) {
+  async calculateQuote(dto: QuoteCheckoutDto, customerId?: string, authHeader?: string) {
+    const resolvedCustomerId = this.resolveCustomerId(customerId, authHeader);
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException("Checkout items cannot be empty.");
     }
@@ -141,27 +157,67 @@ export class CheckoutService {
       }
     }
 
-    // Promo calculation using canonical PROMO_CODES
+    // Promo calculation using DB Coupon model (with PROMO_CODES fallback when unseeded/mocked)
     let discount = 0;
     let promoApplied: string | null = null;
+    let couponRecord: any = null;
     const cleanPromo = (dto.promoCode || "").trim().toUpperCase();
     const promoDef = PROMO_CODES[cleanPromo];
-    if (promoDef) {
-      let isEligible = true;
-      if (promoDef.requiresFirstOrder) {
-        const hasPrior = await this.hasPriorNonCancelledOrder({
-          customerId,
-          email: dto.email,
-          phone: dto.phone,
-        });
-        if (hasPrior) {
-          isEligible = false;
-        }
+
+    if (cleanPromo) {
+      if (this.prisma?.isConnected && typeof this.prisma?.coupon?.findUnique === "function") {
+        couponRecord = await this.prisma.coupon.findUnique({ where: { code: cleanPromo } });
       }
 
-      if (isEligible) {
-        discount = Math.round((subtotal * promoDef.pct) / 100);
-        promoApplied = cleanPromo;
+      if (couponRecord) {
+        const now = new Date();
+        const withinDates =
+          (!couponRecord.validFrom || now >= new Date(couponRecord.validFrom)) &&
+          (!couponRecord.validTo || now <= new Date(couponRecord.validTo));
+        const withinCap = Number(couponRecord.timesUsed) < Number(couponRecord.usageLimit);
+        const meetsMinCart = subtotal >= Number(couponRecord.minCartValue || 0);
+
+        if (couponRecord.isActive && withinDates && withinCap && meetsMinCart) {
+          const requiresFirst = Boolean(promoDef?.requiresFirstOrder || cleanPromo === "WELCOME15");
+          let isEligible = true;
+          if (requiresFirst) {
+            const hasPrior = await this.hasPriorNonCancelledOrder({
+              customerId: resolvedCustomerId,
+              email: dto.email,
+              phone: dto.phone,
+            });
+            if (hasPrior) isEligible = false;
+          }
+          if (isEligible) {
+            const val = Number(couponRecord.discountValue);
+            const rawDiscount =
+              couponRecord.discountType === "FIXED"
+                ? Math.min(subtotal, val)
+                : Math.round((subtotal * val) / 100);
+            discount =
+              couponRecord.maxDiscount != null
+                ? Math.min(rawDiscount, Number(couponRecord.maxDiscount))
+                : rawDiscount;
+            promoApplied = cleanPromo;
+          }
+        }
+      } else if (promoDef) {
+        let isEligible = true;
+        if (promoDef.requiresFirstOrder) {
+          const hasPrior = await this.hasPriorNonCancelledOrder({
+            customerId: resolvedCustomerId,
+            email: dto.email,
+            phone: dto.phone,
+          });
+          if (hasPrior) {
+            isEligible = false;
+          }
+        }
+
+        if (isEligible) {
+          discount = Math.round((subtotal * promoDef.pct) / 100);
+          promoApplied = cleanPromo;
+        }
       }
     }
 
@@ -184,7 +240,8 @@ export class CheckoutService {
     };
   }
 
-  async createOrder(dto: CreateOrderDto, customerId?: string) {
+  async createOrder(dto: CreateOrderDto, customerId?: string, authHeader?: string) {
+    const resolvedCustomerId = this.resolveCustomerId(customerId, authHeader);
     const isCod = dto.paymentMethod === PaymentMethod.COD;
     const quote = await this.calculateQuote(
       {
@@ -195,7 +252,7 @@ export class CheckoutService {
         email: dto.shippingAddress?.email,
         phone: dto.shippingAddress?.phone,
       },
-      customerId,
+      resolvedCustomerId,
     );
 
     if (dto.promoCode && !quote.promoApplied) {
@@ -282,10 +339,31 @@ export class CheckoutService {
     }
 
     try {
+      if (
+        quote.promoApplied &&
+        typeof this.prisma?.coupon?.findUnique === "function" &&
+        typeof this.prisma?.coupon?.updateMany === "function"
+      ) {
+        const couponRow = await this.prisma.coupon.findUnique({ where: { code: quote.promoApplied } });
+        if (couponRow) {
+          const updated = await this.prisma.coupon.updateMany({
+            where: {
+              code: quote.promoApplied,
+              isActive: true,
+              timesUsed: { lt: couponRow.usageLimit },
+            },
+            data: { timesUsed: { increment: 1 } },
+          });
+          if (updated.count === 0) {
+            throw new BadRequestException(`Promo code ${quote.promoApplied} usage limit reached.`);
+          }
+        }
+      }
+
       const order = await this.prisma.order.create({
         data: {
           id: orderId,
-          customerId,
+          customerId: resolvedCustomerId,
           status: "placed",
           subtotal: quote.subtotal,
           discount: quote.discount,

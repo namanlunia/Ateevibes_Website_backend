@@ -1,4 +1,4 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body, Headers, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { CheckoutService } from './checkout.service';
@@ -17,8 +17,12 @@ export class CheckoutController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Calculate authoritative prices, discounts, taxes, and shipping' })
   @ApiResponse({ status: 200, description: 'Price breakdown' })
-  async calculateQuote(@Body() dto: QuoteCheckoutDto) {
-    return this.checkoutService.calculateQuote(dto);
+  async calculateQuote(
+    @Body() dto: QuoteCheckoutDto,
+    @CurrentUser('id') customerId?: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    return this.checkoutService.calculateQuote(dto, customerId, authHeader);
   }
 
   @Public()
@@ -30,7 +34,8 @@ export class CheckoutController {
   async createOrder(
     @Body() dto: CreateOrderDto,
     @CurrentUser('id') customerId?: string,
+    @Headers('authorization') authHeader?: string,
   ) {
-    return this.checkoutService.createOrder(dto, customerId);
+    return this.checkoutService.createOrder(dto, customerId, authHeader);
   }
 }

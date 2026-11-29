@@ -177,6 +177,85 @@ describe('Promo Abuse & Rate Limit Lockout Tests', () => {
         }),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('blocks WELCOME15 even if an authenticated customer changes email 100 times or coupon usageLimit is reached', async () => {
+      for (let i = 0; i < 100; i++) {
+        const quote = await checkoutService.calculateQuote(
+          {
+            items: checkoutItems,
+            promoCode: 'WELCOME15',
+            email: `rotated-${i}@example.com`,
+            phone: `9000000${String(i).padStart(3, '0')}`,
+          },
+          'cust-repeat',
+        );
+        expect(quote.promoApplied).toBeNull();
+        expect(quote.discount).toBe(0);
+      }
+
+      // Coupon DB usage limit enforcement
+      let timesUsed = 0;
+      const cappedPrisma: any = {
+        ...mockPrisma,
+        isConnected: true,
+        product: {
+          findMany: async () => [
+            { id: 'prod-1', name: 'Tee', mrp: 1000, priceConfirmed: true, variants: [{ id: 'var-1', colourName: 'Black' }] },
+          ],
+        },
+        order: {
+          findFirst: async () => null,
+          create: async ({ data }: any) => ({ ...data, id: data.id }),
+        },
+        coupon: {
+          findUnique: async () => ({
+            code: 'WELCOME15',
+            discountType: 'PERCENTAGE',
+            discountValue: 15,
+            minCartValue: 0,
+            usageLimit: 1,
+            timesUsed,
+            isActive: true,
+          }),
+          updateMany: async () => {
+            if (timesUsed >= 1) return { count: 0 };
+            timesUsed += 1;
+            return { count: 1 };
+          },
+        },
+      };
+      const cappedCheckout = new CheckoutService(cappedPrisma, mockInventoryService, mockConfigService, mockJwtService);
+      await cappedCheckout.createOrder({
+        items: checkoutItems,
+        promoCode: 'WELCOME15',
+        paymentMethod: PaymentMethod.COD,
+        shippingAddress: {
+          fullName: 'First Buyer',
+          email: 'first@example.com',
+          phone: '9888877777',
+          addressLine1: 'St 1',
+          city: 'Mumbai',
+          state: 'Maharashtra',
+          pincode: '400001',
+        },
+      });
+      await expect(
+        cappedCheckout.createOrder({
+          items: checkoutItems,
+          promoCode: 'WELCOME15',
+          paymentMethod: PaymentMethod.COD,
+          shippingAddress: {
+            fullName: 'Second Buyer',
+            email: 'second@example.com',
+            phone: '9777766666',
+            addressLine1: 'St 2',
+            city: 'Mumbai',
+            state: 'Maharashtra',
+            pincode: '400001',
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 
   describe('Repeated Failed Login Lockout & Rate Limits', () => {

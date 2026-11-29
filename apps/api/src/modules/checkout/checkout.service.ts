@@ -20,6 +20,7 @@ import {
 import { serializeOrder } from "../../common/serialize-order";
 import { getRequiredSecret } from "../../config/required-env";
 import { isDevFallbackFlagEnabled } from "../../common/mock-mode";
+import { runWithDeadlockRetry } from "../../common/prisma/retry-deadlock";
 
 @Injectable()
 export class CheckoutService {
@@ -450,8 +451,8 @@ export class CheckoutService {
 
         let order: any;
         if (typeof (this.prisma as any).$transaction === "function") {
-          order = await (this.prisma as any).$transaction((tx: any) =>
-            executeOrderCreation(tx, tx),
+          order = await runWithDeadlockRetry(() =>
+            (this.prisma as any).$transaction((tx: any) => executeOrderCreation(tx, tx)),
           );
         } else {
           usedExternalReservation = true;
@@ -469,6 +470,8 @@ export class CheckoutService {
         }
         if (err?.code === "P2002" && attempt < MAX_ORDER_ID_ATTEMPTS) {
           this.logger.warn(`Order ID collision on ${orderId} (attempt ${attempt}), retrying.`);
+          const backoffMs = 25 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 20);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue;
         }
         this.logger.error(`Order creation failed for ${orderId}: ${err.message}`);

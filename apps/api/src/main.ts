@@ -17,6 +17,8 @@ async function bootstrap() {
     bufferLogs: true,
     rawBody: true,
   });
+  // Respect single reverse-proxy X-Forwarded-For hop for req.ip throttling
+  app.set('trust proxy', 1);
 
   // Default security headers. CSP is disabled so the Swagger UI can load inline scripts
   // and CORP is cross-origin so admin surfaces may embed /uploads static assets.

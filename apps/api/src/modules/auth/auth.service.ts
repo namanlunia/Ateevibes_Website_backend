@@ -31,7 +31,21 @@ export class AuthService {
     private configService: ConfigService,
   ) {}
 
-  private checkLockout(email: string) {
+  private async checkLockout(email: string) {
+    const loginAttemptModel = (this.prisma as any).loginAttempt;
+    if (this.prisma.isConnected && loginAttemptModel) {
+      const row = await loginAttemptModel.findUnique({ where: { email } });
+      if (row?.lockedUntil) {
+        if (Date.now() < new Date(row.lockedUntil).getTime()) {
+          throw new UnauthorizedException(
+            "Too many failed login attempts. Please try again later.",
+          );
+        }
+        await loginAttemptModel.delete({ where: { email } }).catch(() => undefined);
+      }
+      return;
+    }
+
     const record = this.failedLoginAttempts.get(email);
     if (record && record.lockedUntil) {
       if (Date.now() < record.lockedUntil) {
@@ -44,7 +58,23 @@ export class AuthService {
     }
   }
 
-  private recordFailedLogin(email: string) {
+  private async recordFailedLogin(email: string) {
+    const loginAttemptModel = (this.prisma as any).loginAttempt;
+    if (this.prisma.isConnected && loginAttemptModel) {
+      const existing = await loginAttemptModel.findUnique({ where: { email } });
+      const attempts = (existing?.attempts ?? 0) + 1;
+      const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+      if (lockedUntil) {
+        this.logger.warn(`Email ${email} locked out after ${attempts} consecutive failed login attempts.`);
+      }
+      await loginAttemptModel.upsert({
+        where: { email },
+        create: { email, attempts, lockedUntil },
+        update: { attempts, lockedUntil },
+      });
+      return;
+    }
+
     const record = this.failedLoginAttempts.get(email) || { attempts: 0 };
     record.attempts += 1;
     if (record.attempts >= 5) {
@@ -63,7 +93,11 @@ export class AuthService {
     }
   }
 
-  private recordSuccessfulLogin(email: string) {
+  private async recordSuccessfulLogin(email: string) {
+    const loginAttemptModel = (this.prisma as any).loginAttempt;
+    if (this.prisma.isConnected && loginAttemptModel) {
+      await loginAttemptModel.delete({ where: { email } }).catch(() => undefined);
+    }
     this.failedLoginAttempts.delete(email);
   }
 
@@ -73,7 +107,7 @@ export class AuthService {
 
   async adminLogin(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
-    this.checkLockout(email);
+    await this.checkLockout(email);
 
     const fallbackAllowed = isAuthFallbackEnabled({ prismaConnected: this.prisma.isConnected });
     const fallbackEmail = (this.configService.get<string>("ADMIN_EMAIL") || "admin@ateevibes.com").toLowerCase();
@@ -81,7 +115,7 @@ export class AuthService {
 
     if (!this.prisma.isConnected) {
       if (fallbackAllowed && email === fallbackEmail && dto.password === fallbackPassword) {
-        this.recordSuccessfulLogin(email);
+        await this.recordSuccessfulLogin(email);
         return this.generateTokens({
           id: "admin-owner-default",
           email: fallbackEmail,
@@ -89,7 +123,7 @@ export class AuthService {
           role: Role.OWNER,
         });
       }
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Database offline and credentials do not match bootstrap fallback.");
     }
 
@@ -98,22 +132,22 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Invalid credentials.");
     }
 
     if (user.role === Role.CUSTOMER) {
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Customer accounts cannot access the admin platform.");
     }
 
     const passwordMatches = await bcrypt.compare(dto.password, user.passwordHash);
     if (!passwordMatches) {
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Invalid credentials.");
     }
 
-    this.recordSuccessfulLogin(email);
+    await this.recordSuccessfulLogin(email);
 
     await this.prisma.user.update({
       where: { id: user.id },
@@ -138,13 +172,13 @@ export class AuthService {
 
   async customerLogin(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
-    this.checkLockout(email);
+    await this.checkLockout(email);
 
     const fallbackAllowed = isAuthFallbackEnabled({ prismaConnected: this.prisma.isConnected });
 
     if (!this.prisma.isConnected) {
       if (fallbackAllowed) {
-        this.recordSuccessfulLogin(email);
+        await this.recordSuccessfulLogin(email);
         return this.generateTokens({
           id: "cust-demo-1",
           email,
@@ -160,17 +194,17 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Invalid email or password.");
     }
 
     const passwordMatches = await bcrypt.compare(dto.password, user.passwordHash);
     if (!passwordMatches) {
-      this.recordFailedLogin(email);
+      await this.recordFailedLogin(email);
       throw new UnauthorizedException("Invalid email or password.");
     }
 
-    this.recordSuccessfulLogin(email);
+    await this.recordSuccessfulLogin(email);
 
     return this.generateTokens({
       id: user.id,

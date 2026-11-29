@@ -1,9 +1,11 @@
 import { ScheduleModule } from "@nestjs/schedule";
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
+import { PrismaService } from './prisma/prisma.service';
+import { PrismaThrottlerStorage, AppThrottlerGuard } from './common/throttler/prisma-throttler.storage';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -34,12 +36,19 @@ import { HealthModule } from './modules/health/health.module';
       isGlobal: true,
       envFilePath: ['.env', '../../.env'],
     }),
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 120, // 120 requests per minute
-      },
-    ]),
+    ThrottlerModule.forRootAsync({
+      imports: [PrismaModule],
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => ({
+        throttlers: [
+          {
+            ttl: 60000,
+            limit: 120, // 120 requests per minute
+          },
+        ],
+        storage: new PrismaThrottlerStorage(prisma),
+      }),
+    }),
     ScheduleModule.forRoot(),
     PrismaModule,
     IdempotencyModule,
@@ -72,7 +81,7 @@ import { HealthModule } from './modules/health/health.module';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
     },
     {
       provide: APP_GUARD,

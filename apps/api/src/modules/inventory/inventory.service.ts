@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdjustStockDto, ReceiveStockDto } from './dto/inventory.dto';
+import { runWithDeadlockRetry } from '../../common/prisma/retry-deadlock';
 import { InventoryMovementType, ReservationStatus } from '@ateevibes/shared';
 
 @Injectable()
@@ -306,7 +307,7 @@ export class InventoryService {
     if (txClient) {
       return runInTx(txClient);
     }
-    return this.prisma.$transaction(runInTx);
+    return runWithDeadlockRetry(() => this.prisma.$transaction(runInTx));
   }
 
   /**
@@ -319,7 +320,9 @@ export class InventoryService {
     if (txClient) {
       return this.commitReservationWithTx(txClient, orderId);
     }
-    return this.prisma.$transaction((tx) => this.commitReservationWithTx(tx, orderId));
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction((tx) => this.commitReservationWithTx(tx, orderId)),
+    );
   }
 
   private async commitReservationWithTx(tx: any, orderId: string) {
@@ -392,7 +395,9 @@ export class InventoryService {
     if (txClient) {
       return this.releaseReservationWithTx(txClient, orderId);
     }
-    return this.prisma.$transaction((tx) => this.releaseReservationWithTx(tx, orderId));
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction((tx) => this.releaseReservationWithTx(tx, orderId)),
+    );
   }
 
   private async releaseReservationWithTx(tx: any, orderId: string) {

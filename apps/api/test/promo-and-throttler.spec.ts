@@ -3,6 +3,9 @@ import { CheckoutService } from '../src/modules/checkout/checkout.service';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { PaymentMethod } from '@ateevibes/shared';
+import { PrismaThrottlerStorage } from '../src/common/throttler/prisma-throttler.storage';
+import { runWithDeadlockRetry } from '../src/common/prisma/retry-deadlock';
+import { InventoryCron } from '../src/modules/inventory/inventory.cron';
 
 describe('Promo Abuse & Rate Limit Lockout Tests', () => {
   let checkoutService: CheckoutService;
@@ -287,6 +290,86 @@ describe('Promo Abuse & Rate Limit Lockout Tests', () => {
           password: 'wrong_password',
         }),
       ).rejects.toThrow('Too many failed login attempts. Please try again later.');
+    });
+
+    it('persists LoginAttempt lockout in Postgres across AuthService instances', async () => {
+      const store = new Map<string, any>();
+      const persistentPrisma: any = {
+        isConnected: true,
+        user: { findUnique: async () => null },
+        loginAttempt: {
+          findUnique: async ({ where }: any) => store.get(where.email) || null,
+          upsert: async ({ where, create, update }: any) => {
+            const next = store.has(where.email) ? { ...store.get(where.email), ...update } : create;
+            store.set(where.email, next);
+            return next;
+          },
+          delete: async ({ where }: any) => {
+            store.delete(where.email);
+          },
+        },
+      };
+
+      const instanceA = new AuthService(persistentPrisma, mockJwtService, mockConfigService);
+      for (let i = 0; i < 5; i += 1) {
+        await expect(
+          instanceA.customerLogin({ email: 'persist@test.com', password: 'bad' }),
+        ).rejects.toThrow('Invalid email or password.');
+      }
+
+      // Separate replica/instance after restart sees persisted lock
+      const instanceB = new AuthService(persistentPrisma, mockJwtService, mockConfigService);
+      await expect(
+        instanceB.customerLogin({ email: 'persist@test.com', password: 'bad' }),
+      ).rejects.toThrow('Too many failed login attempts. Please try again later.');
+    });
+
+    it('tracks Postgres rate-limit buckets, retries P2034 deadlocks, and guards cron with advisory lock', async () => {
+      let currentCount = 0;
+      const fakePrisma: any = {
+        isConnected: true,
+        $queryRaw: async () => {
+          currentCount += 1;
+          return [{ count: currentCount, resetAt: new Date(Date.now() + 60000), blockedUntil: null }];
+        },
+        $executeRaw: async () => 1,
+      };
+      const storage = new PrismaThrottlerStorage(fakePrisma);
+      const r1 = await storage.increment('ip:route', 60000, 2, 60000, 'default');
+      const r2 = await storage.increment('ip:route', 60000, 2, 60000, 'default');
+      const r3 = await storage.increment('ip:route', 60000, 2, 60000, 'default');
+      expect(r1.isBlocked).toBe(false);
+      expect(r2.isBlocked).toBe(false);
+      expect(r3.isBlocked).toBe(true);
+
+      let tries = 0;
+      const retried = await runWithDeadlockRetry(async () => {
+        tries += 1;
+        if (tries === 1) {
+          const e: any = new Error('Serialization failure');
+          e.code = 'P2034';
+          throw e;
+        }
+        return 'ok';
+      });
+      expect(retried).toBe('ok');
+      expect(tries).toBe(2);
+
+      let releasedCalled = false;
+      const lockedCron = new InventoryCron(
+        {
+          releaseExpiredReservations: async () => {
+            releasedCalled = true;
+            return { released: 0 };
+          },
+        } as any,
+        {
+          isConnected: true,
+          $queryRaw: async () => [{ locked: false }],
+        } as any,
+      );
+      await lockedCron.handleExpiredReservationsCron();
+      expect(releasedCalled).toBe(false);
     });
   });
 });

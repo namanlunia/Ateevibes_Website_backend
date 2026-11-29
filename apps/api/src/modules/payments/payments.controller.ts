@@ -33,6 +33,7 @@ export class PaymentsController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   @Post(['webhook', 'webhook/razorpay'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Idempotent webhook handler for Razorpay payment events' })

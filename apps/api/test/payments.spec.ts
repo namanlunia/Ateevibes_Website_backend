@@ -1,10 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { ConfigService } from '@nestjs/config';
-import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Role } from '@ateevibes/shared';
 import * as crypto from 'crypto';
+import { resetCircuitBreakersForTests } from '../src/common/http/resilient-fetch';
 
 describe('PaymentsService Signature & Webhook Tests', () => {
   let paymentsService: PaymentsService;
@@ -12,24 +18,67 @@ describe('PaymentsService Signature & Webhook Tests', () => {
   let mockConfigService: ConfigService;
   let mockInventoryService: any;
   let committedOrderId: string | null = null;
+  let commitCallCount = 0;
 
   const testSecret = 'secret_key_test_123';
 
   beforeEach(() => {
+    resetCircuitBreakersForTests();
     committedOrderId = null;
+    commitCallCount = 0;
+
+    let orderPaymentStatus = 'pending';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/v1/payments/')) {
+          return new Response(
+            JSON.stringify({
+              id: 'pay_9821hdjkh2',
+              order_id: 'order_DAFk872Hkd',
+              status: 'captured',
+              currency: 'INR',
+              amount: 129900,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'order_live_1', amount: 129900, currency: 'INR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
 
     mockPrisma = {
       isConnected: true,
+      $transaction: async (cb: any) => cb(mockPrisma),
       order: {
-        update: async () => ({ id: 'ATV-2026-PAY' }),
+        findUnique: async ({ where }: any) => ({
+          id: where?.id || 'ATV-2026-PAY',
+          paymentStatus: orderPaymentStatus,
+          grandTotal: 1299,
+        }),
+        updateMany: async ({ where, data }: any) => {
+          if (where?.paymentStatus && where.paymentStatus !== orderPaymentStatus) {
+            return { count: 0 };
+          }
+          orderPaymentStatus = data.paymentStatus;
+          return { count: 1 };
+        },
+        update: async ({ data }: any) => {
+          orderPaymentStatus = data.paymentStatus;
+          return { id: 'ATV-2026-PAY', paymentStatus: orderPaymentStatus };
+        },
       },
       payment: {
         findFirst: async ({ where }: any) => ({
           id: 'pay-record-1',
           orderId: where?.orderId,
           gatewayOrderId: where?.gatewayOrderId,
-          amount: 129900,
-          order: { id: where?.orderId, grandTotal: 129900 },
+          amount: 1299,
+          order: { id: where?.orderId, grandTotal: 1299 },
         }),
         updateMany: async () => ({ count: 1 }),
       },
@@ -44,10 +93,16 @@ describe('PaymentsService Signature & Webhook Tests', () => {
     mockInventoryService = {
       commitReservation: async (orderId: string) => {
         committedOrderId = orderId;
+        commitCallCount += 1;
       },
     };
 
     paymentsService = new PaymentsService(mockPrisma, mockConfigService, mockInventoryService);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetCircuitBreakersForTests();
   });
 
   it('verifies genuine HMAC SHA-256 signature and commits inventory reservation', async () => {
@@ -179,7 +234,7 @@ describe('PaymentsService Signature & Webhook Tests', () => {
       else process.env.ALLOW_DEV_FALLBACKS = prevAllow;
     }
 
-    // Duplicate verify replay -> succeeds idempotently
+    // Duplicate verify replay -> succeeds idempotently without re-committing inventory
     const r1 = await paymentsService.verifyPaymentSignature({
       orderId: 'ATV-2026-PAY',
       razorpayOrderId: 'order_DAFk872Hkd',
@@ -194,5 +249,73 @@ describe('PaymentsService Signature & Webhook Tests', () => {
     });
     expect(r1.success).toBe(true);
     expect(r2.success).toBe(true);
+    expect(r2.idempotent).toBe(true);
+    expect(commitCallCount).toBe(1);
+  });
+
+  it('rejects verifyPaymentSignature when Razorpay payment API reports non-captured or mismatched amount', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            id: 'pay_9821hdjkh2',
+            order_id: 'order_DAFk872Hkd',
+            status: 'authorized',
+            currency: 'INR',
+            amount: 129900,
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const validSignature = crypto
+      .createHmac('sha256', testSecret)
+      .update('order_DAFk872Hkd|pay_9821hdjkh2')
+      .digest('hex');
+
+    await expect(
+      paymentsService.verifyPaymentSignature({
+        orderId: 'ATV-2026-PAY',
+        razorpayOrderId: 'order_DAFk872Hkd',
+        razorpayPaymentId: 'pay_9821hdjkh2',
+        razorpaySignature: validSignature,
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(commitCallCount).toBe(0);
+  });
+
+  it('opens circuit breaker after repeated Razorpay upstream 5xx failures and fails fast', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Bad Gateway', { status: 502 })),
+    );
+
+    const validSignature = crypto
+      .createHmac('sha256', testSecret)
+      .update('order_DAFk872Hkd|pay_9821hdjkh2')
+      .digest('hex');
+
+    // Trigger 2 verify attempts (each retries up to 3 attempts -> >=5 failures opens circuit)
+    for (let i = 0; i < 2; i += 1) {
+      await paymentsService
+        .verifyPaymentSignature({
+          orderId: 'ATV-2026-PAY',
+          razorpayOrderId: 'order_DAFk872Hkd',
+          razorpayPaymentId: 'pay_9821hdjkh2',
+          razorpaySignature: validSignature,
+        })
+        .catch(() => undefined);
+    }
+
+    await expect(
+      paymentsService.verifyPaymentSignature({
+        orderId: 'ATV-2026-PAY',
+        razorpayOrderId: 'order_DAFk872Hkd',
+        razorpayPaymentId: 'pay_9821hdjkh2',
+        razorpaySignature: validSignature,
+      }),
+    ).rejects.toThrow(ServiceUnavailableException);
   });
 });

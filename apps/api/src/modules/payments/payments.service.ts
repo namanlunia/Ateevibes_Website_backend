@@ -17,6 +17,7 @@ import {
   isPaymentSimulationEnabled,
 } from "../../common/mock-mode";
 import { getRequiredSecret } from "../../config/required-env";
+import { resilientFetch } from "../../common/http/resilient-fetch";
 
 @Injectable()
 export class PaymentsService {
@@ -174,10 +175,10 @@ export class PaymentsService {
       };
     }
 
-    // Call Razorpay API with Basic Auth
+    // Call Razorpay API with Basic Auth and bounded retries/timeout/circuit breaker
     try {
       const authHeader = "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-      const res = await fetch("https://api.razorpay.com/v1/orders", {
+      const res = await resilientFetch("razorpay", "https://api.razorpay.com/v1/orders", {
         method: "POST",
         headers: {
           Authorization: authHeader,
@@ -232,6 +233,54 @@ export class PaymentsService {
     }
   }
 
+  private runInTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+    const prismaAny = this.prisma as any;
+    if (typeof prismaAny.$transaction === "function") {
+      return prismaAny.$transaction((tx: any) => fn(tx));
+    }
+    return fn(prismaAny);
+  }
+
+  private async verifyGatewayCapturedPayment(
+    razorpayPaymentId: string,
+    razorpayOrderId: string,
+    expectedPaise: number,
+  ): Promise<void> {
+    const keyId = this.configService.get<string>("RAZORPAY_KEY_ID")?.trim();
+    const keySecret = this.configService.get<string>("RAZORPAY_KEY_SECRET")?.trim();
+    if (!keyId || !keySecret || keyId === "rzp_test_placeholder" || keySecret === "rzp_secret_placeholder") {
+      throw new UnauthorizedException("Razorpay credentials are not configured for gateway confirmation.");
+    }
+    const authHeader = "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const res = await resilientFetch(
+      "razorpay",
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`,
+      {
+        method: "GET",
+        headers: { Authorization: authHeader },
+      },
+    );
+
+    if (!res.ok) {
+      throw new BadRequestException("Unable to confirm captured payment status with Razorpay.");
+    }
+    const payment: any = await res.json();
+    if (payment?.status !== "captured") {
+      throw new BadRequestException(`Expected captured payment status, got '${payment?.status}'.`);
+    }
+    if (payment?.order_id !== razorpayOrderId) {
+      throw new BadRequestException("Gateway payment does not belong to this Razorpay order.");
+    }
+    if (payment?.currency !== "INR") {
+      throw new BadRequestException(`Unsupported currency '${payment?.currency}'. Expected INR.`);
+    }
+    if (Number(payment?.amount) !== expectedPaise) {
+      throw new BadRequestException(
+        `Gateway payment amount mismatch: expected ${expectedPaise} paise, got ${payment?.amount}.`,
+      );
+    }
+  }
+
   async verifyPaymentSignature(body: {
     orderId: string;
     razorpayOrderId: string;
@@ -251,6 +300,7 @@ export class PaymentsService {
     }
 
     const keySecret = isPlaceholderSecret ? "rzp_secret_placeholder" : rawKeySecret.trim();
+    let expectedPaise: number | null = null;
 
     if (this.prisma.isConnected) {
       // Look up payment row by { orderId, gatewayOrderId }
@@ -269,12 +319,12 @@ export class PaymentsService {
           throw new BadRequestException("Payment session not found for this order.");
         }
       } else {
-        // Verify payment record amount matches the order grandTotal
         const orderGrandTotal = paymentRecord.order ? Number(paymentRecord.order.grandTotal) : null;
         const paymentAmount = Number(paymentRecord.amount);
         if (orderGrandTotal !== null && paymentAmount !== orderGrandTotal) {
           throw new BadRequestException("Payment session amount mismatch with order total.");
         }
+        expectedPaise = Math.round((orderGrandTotal ?? paymentAmount) * 100);
       }
     } else if (!isSimulation || process.env.NODE_ENV === "production") {
       throw new BadRequestException("Payment session not found for this order.");
@@ -304,32 +354,92 @@ export class PaymentsService {
       throw new UnauthorizedException("Invalid payment signature verification.");
     }
 
+    if (!isSimulation && expectedPaise !== null) {
+      await this.verifyGatewayCapturedPayment(
+        body.razorpayPaymentId,
+        body.razorpayOrderId,
+        expectedPaise,
+      );
+    }
+
+    let idempotent = false;
     if (this.prisma.isConnected) {
-      // Transition order payment to paid
-      await this.prisma.order.update({
-        where: { id: body.orderId },
-        data: { paymentStatus: "paid" },
-      });
+      await this.runInTransaction(async (tx) => {
+        if (typeof tx.order?.updateMany === "function") {
+          const claimed = await tx.order.updateMany({
+            where: { id: body.orderId, paymentStatus: "pending" },
+            data: { paymentStatus: "paid" },
+          });
+          if (claimed.count === 0) {
+            const existing = await tx.order.findUnique?.({ where: { id: body.orderId } });
+            if (existing?.paymentStatus === "paid") {
+              idempotent = true;
+              return;
+            }
+            if (existing) {
+              throw new BadRequestException(
+                `Order ${body.orderId} payment status '${existing.paymentStatus}' cannot be verified.`,
+              );
+            }
+          }
+        } else {
+          await tx.order.update({
+            where: { id: body.orderId },
+            data: { paymentStatus: "paid" },
+          });
+        }
 
-      // Update payment record
-      await this.prisma.payment.updateMany({
-        where: { orderId: body.orderId },
-        data: {
-          gatewayPaymentId: body.razorpayPaymentId,
-          gatewaySignature: body.razorpaySignature,
-          status: "paid",
-        },
-      });
+        await tx.payment.updateMany({
+          where: { orderId: body.orderId },
+          data: {
+            gatewayPaymentId: body.razorpayPaymentId,
+            gatewaySignature: body.razorpaySignature,
+            status: "paid",
+          },
+        });
 
-      // Commit inventory reservation into permanent deduction
-      await this.inventoryService.commitReservation(body.orderId);
+        await this.inventoryService.commitReservation(body.orderId, tx);
+      });
+    }
+
+    if (idempotent) {
+      this.logger.log(`Payment verify replay ignored (idempotent) for order ${body.orderId}.`);
+      return { success: true, orderId: body.orderId, idempotent: true };
     }
 
     this.logger.log(`Payment verified for order ${body.orderId}. Inventory reservation committed.`);
     return { success: true, orderId: body.orderId };
   }
 
-  async processWebhook(signature: string, rawBody: Buffer | string) {
+  private async tryRecordWebhookEvent(
+    tx: any,
+    eventId: string,
+    paymentId: string | null,
+    eventType: string,
+    rawPayload: unknown,
+  ): Promise<boolean> {
+    try {
+      await tx.paymentEvent.create({
+        data: {
+          id: eventId,
+          paymentId,
+          eventType,
+          rawPayload,
+        },
+      });
+      return true;
+    } catch (err: any) {
+      if (err?.code === "P2002") {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  async processWebhook(
+    signature: string,
+    rawBody: Buffer | string,
+  ): Promise<{ received: boolean; eventId: string; idempotent?: boolean }> {
     const isSimulation = isPaymentSimulationEnabled(
       this.configService,
       this.prisma.isConnected,
@@ -388,209 +498,253 @@ export class PaymentsService {
     if (!eventId || typeof eventId !== "string" || eventId.trim() === "") {
       throw new BadRequestException("Webhook payload missing event identifier.");
     }
+
+    // Validate webhook replay window (15 minutes) when created_at timestamp is present
+    if (payload.created_at !== undefined && payload.created_at !== null) {
+      const numericTs = Number(payload.created_at);
+      if (!Number.isFinite(numericTs)) {
+        throw new BadRequestException("Invalid webhook timestamp.");
+      }
+      const eventTimeMs = numericTs < 1e12 ? numericTs * 1000 : numericTs;
+      const MAX_WEBHOOK_AGE_MS = 15 * 60 * 1000;
+      if (Math.abs(Date.now() - eventTimeMs) > MAX_WEBHOOK_AGE_MS) {
+        throw new BadRequestException("Webhook event timestamp outside 15-minute replay window.");
+      }
+    }
+
     this.logger.log(`Received Razorpay webhook event: ${event} (Event ID: ${eventId})`);
 
-    // Idempotency check via PaymentEvent table
-    if (this.prisma.isConnected) {
-      const existingEvent = await this.prisma.paymentEvent.findUnique({
+    if (!this.prisma.isConnected) {
+      return { received: true, eventId };
+    }
+
+    return this.runInTransaction(async (tx) => {
+      const existingEvent = await tx.paymentEvent.findUnique({
         where: { id: eventId },
       });
       if (existingEvent) {
         this.logger.log(`Duplicate webhook event ${eventId} ignored (idempotent).`);
         return { received: true, idempotent: true, eventId };
       }
-    }
 
-    if (event === "payment.captured" && this.prisma.isConnected) {
-      const paymentEntity = payload.payload?.payment?.entity;
-      if (!paymentEntity) {
-        throw new BadRequestException("Missing payment entity in payment.captured webhook.");
-      }
-      if (paymentEntity.status !== "captured") {
-        throw new BadRequestException(`Expected captured status, got '${paymentEntity.status}'.`);
-      }
-      if (paymentEntity.currency !== "INR") {
-        throw new BadRequestException(`Unsupported currency '${paymentEntity.currency}'. Expected INR.`);
-      }
+      if (event === "payment.captured") {
+        const paymentEntity = payload.payload?.payment?.entity;
+        if (!paymentEntity) {
+          throw new BadRequestException("Missing payment entity in payment.captured webhook.");
+        }
+        if (paymentEntity.status !== "captured") {
+          throw new BadRequestException(`Expected captured status, got '${paymentEntity.status}'.`);
+        }
+        if (paymentEntity.currency !== "INR") {
+          throw new BadRequestException(`Unsupported currency '${paymentEntity.currency}'. Expected INR.`);
+        }
 
-      const gatewayOrderId = paymentEntity.order_id;
-      const notesOrderId = paymentEntity.notes?.orderId;
-      const paymentId = paymentEntity.id;
+        const gatewayOrderId = paymentEntity.order_id;
+        const notesOrderId = paymentEntity.notes?.orderId;
+        const paymentId = paymentEntity.id;
 
-      let paymentRecord = gatewayOrderId
-        ? await this.prisma.payment.findFirst({ where: { gatewayOrderId } })
-        : null;
-      if (!paymentRecord && notesOrderId) {
-        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
-      }
+        let paymentRecord = gatewayOrderId
+          ? await tx.payment.findFirst({ where: { gatewayOrderId } })
+          : null;
+        if (!paymentRecord && notesOrderId) {
+          paymentRecord = await tx.payment.findFirst({ where: { orderId: notesOrderId } });
+        }
 
-      const orderId = paymentRecord?.orderId || notesOrderId;
-      if (!orderId) {
-        throw new BadRequestException("Webhook payment event cannot be matched to an order.");
-      }
+        const orderId = paymentRecord?.orderId || notesOrderId;
+        if (!orderId) {
+          throw new BadRequestException("Webhook payment event cannot be matched to an order.");
+        }
 
-      if (
-        paymentRecord?.gatewayOrderId &&
-        gatewayOrderId &&
-        paymentRecord.gatewayOrderId !== gatewayOrderId
-      ) {
-        throw new BadRequestException("Gateway order ID mismatch on captured payment webhook.");
-      }
+        if (
+          paymentRecord?.gatewayOrderId &&
+          gatewayOrderId &&
+          paymentRecord.gatewayOrderId !== gatewayOrderId
+        ) {
+          throw new BadRequestException("Gateway order ID mismatch on captured payment webhook.");
+        }
 
-      const order = await this.prisma.order.findUnique({
-        where: { id: orderId },
-      });
-      if (!order) {
-        throw new BadRequestException(`Order ${orderId} not found.`);
-      }
-
-      const expectedPaise = Math.round(Number(order.grandTotal) * 100);
-      const actualPaise = Number(paymentEntity.amount);
-      if (!Number.isFinite(actualPaise) || actualPaise !== expectedPaise) {
-        throw new BadRequestException(
-          `Webhook payment amount mismatch: expected ${expectedPaise} paise, got ${paymentEntity.amount}.`,
-        );
-      }
-
-      await this.prisma.paymentEvent.create({
-        data: {
-          id: eventId,
-          paymentId: paymentRecord?.id ?? null,
-          eventType: event,
-          rawPayload: payload,
-        },
-      });
-
-      await this.prisma.order.update({
-        where: { id: orderId },
-        data: { paymentStatus: "paid" },
-      });
-
-      if (paymentId) {
-        await this.prisma.payment.updateMany({
-          where: { orderId },
-          data: {
-            gatewayPaymentId: paymentId,
-            ...(gatewayOrderId ? { gatewayOrderId } : {}),
-            status: "paid",
-          },
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
         });
-      }
+        if (!order) {
+          throw new BadRequestException(`Order ${orderId} not found.`);
+        }
 
-      await this.inventoryService.commitReservation(orderId);
-    } else if (event === "payment.failed" && this.prisma.isConnected) {
-      const paymentEntity = payload.payload?.payment?.entity;
-      const gatewayOrderId = paymentEntity?.order_id;
-      const notesOrderId = paymentEntity?.notes?.orderId;
+        const expectedPaise = Math.round(Number(order.grandTotal) * 100);
+        const actualPaise = Number(paymentEntity.amount);
+        if (!Number.isFinite(actualPaise) || actualPaise !== expectedPaise) {
+          throw new BadRequestException(
+            `Webhook payment amount mismatch: expected ${expectedPaise} paise, got ${paymentEntity.amount}.`,
+          );
+        }
 
-      let paymentRecord = gatewayOrderId
-        ? await this.prisma.payment.findFirst({ where: { gatewayOrderId } })
-        : null;
-      if (!paymentRecord && notesOrderId) {
-        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
-      }
-      const orderId = paymentRecord?.orderId || notesOrderId;
+        const recorded = await this.tryRecordWebhookEvent(
+          tx,
+          eventId,
+          paymentRecord?.id ?? null,
+          event,
+          payload,
+        );
+        if (!recorded) {
+          this.logger.log(`Concurrent duplicate webhook event ${eventId} ignored (idempotent).`);
+          return { received: true, idempotent: true, eventId };
+        }
 
-      await this.prisma.paymentEvent.create({
-        data: {
-          id: eventId,
-          paymentId: paymentRecord?.id ?? null,
-          eventType: event,
-          rawPayload: payload,
-        },
-      });
-
-      if (orderId) {
-        const order = await this.prisma.order.findUnique({ where: { id: orderId } });
-        if (order && order.paymentStatus !== "paid" && order.paymentStatus !== "refunded") {
-          await this.prisma.order.update({
-            where: { id: orderId },
-            data: { paymentStatus: "failed" },
+        let shouldCommitStock = true;
+        if (typeof tx.order?.updateMany === "function") {
+          const claimed = await tx.order.updateMany({
+            where: { id: orderId, paymentStatus: "pending" },
+            data: { paymentStatus: "paid" },
           });
-          await this.prisma.payment.updateMany({
-            where: { orderId, status: { not: "paid" } },
+          shouldCommitStock = claimed.count > 0;
+        } else {
+          await tx.order.update({
+            where: { id: orderId },
+            data: { paymentStatus: "paid" },
+          });
+        }
+
+        if (paymentId) {
+          await tx.payment.updateMany({
+            where: { orderId },
             data: {
-              ...(paymentEntity?.id ? { gatewayPaymentId: paymentEntity.id } : {}),
-              status: "failed",
+              gatewayPaymentId: paymentId,
+              ...(gatewayOrderId ? { gatewayOrderId } : {}),
+              status: "paid",
             },
           });
-          await this.inventoryService.releaseReservation(orderId);
         }
-      }
-    } else if ((event === "refund.processed" || event === "refund.created") && this.prisma.isConnected) {
-      const refundEntity = payload.payload?.refund?.entity;
-      const paymentId = refundEntity?.payment_id;
-      const notesOrderId = refundEntity?.notes?.orderId;
 
-      let paymentRecord = paymentId
-        ? await this.prisma.payment.findFirst({ where: { gatewayPaymentId: paymentId } })
-        : null;
-      if (!paymentRecord && notesOrderId) {
-        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
-      }
-      const orderId = paymentRecord?.orderId || notesOrderId;
+        if (shouldCommitStock) {
+          await this.inventoryService.commitReservation(orderId, tx);
+        }
+      } else if (event === "payment.failed") {
+        const paymentEntity = payload.payload?.payment?.entity;
+        const gatewayOrderId = paymentEntity?.order_id;
+        const notesOrderId = paymentEntity?.notes?.orderId;
 
-      await this.prisma.paymentEvent.create({
-        data: {
-          id: eventId,
-          paymentId: paymentRecord?.id ?? null,
-          eventType: event,
-          rawPayload: payload,
-        },
-      });
+        let paymentRecord = gatewayOrderId
+          ? await tx.payment.findFirst({ where: { gatewayOrderId } })
+          : null;
+        if (!paymentRecord && notesOrderId) {
+          paymentRecord = await tx.payment.findFirst({ where: { orderId: notesOrderId } });
+        }
+        const orderId = paymentRecord?.orderId || notesOrderId;
 
-      if (orderId) {
-        const order = await this.prisma.order.findUnique({ where: { id: orderId } });
-        if (order) {
-          const refundStatus = event === "refund.processed" ? "PROCESSED" : "APPROVED";
-          const refundAmount =
-            refundEntity?.amount != null ? Number(refundEntity.amount) / 100 : Number(order.grandTotal);
-          const gatewayRefundId = refundEntity?.id;
+        const recorded = await this.tryRecordWebhookEvent(
+          tx,
+          eventId,
+          paymentRecord?.id ?? null,
+          event,
+          payload,
+        );
+        if (!recorded) {
+          this.logger.log(`Concurrent duplicate webhook event ${eventId} ignored (idempotent).`);
+          return { received: true, idempotent: true, eventId };
+        }
 
-          const existingRefund = gatewayRefundId
-            ? await this.prisma.refund.findFirst({ where: { gatewayRefundId } })
-            : null;
-
-          if (existingRefund) {
-            await this.prisma.refund.update({
-              where: { id: existingRefund.id },
-              data: { status: refundStatus },
-            });
-          } else {
-            await this.prisma.refund.create({
+        if (orderId) {
+          const order = await tx.order.findUnique({ where: { id: orderId } });
+          if (order && order.paymentStatus !== "paid" && order.paymentStatus !== "refunded") {
+            let shouldRelease = true;
+            if (typeof tx.order?.updateMany === "function") {
+              const claimed = await tx.order.updateMany({
+                where: { id: orderId, paymentStatus: "pending" },
+                data: { paymentStatus: "failed" },
+              });
+              shouldRelease = claimed.count > 0;
+            } else {
+              await tx.order.update({
+                where: { id: orderId },
+                data: { paymentStatus: "failed" },
+              });
+            }
+            await tx.payment.updateMany({
+              where: { orderId, status: { not: "paid" } },
               data: {
-                orderId,
-                amount: refundAmount,
-                reason: refundEntity?.notes?.reason || "Razorpay gateway refund",
-                status: refundStatus,
-                gatewayRefundId,
+                ...(paymentEntity?.id ? { gatewayPaymentId: paymentEntity.id } : {}),
+                status: "failed",
               },
             });
-          }
-
-          if (event === "refund.processed") {
-            await this.prisma.order.update({
-              where: { id: orderId },
-              data: { paymentStatus: "refunded" },
-            });
-            await this.prisma.payment.updateMany({
-              where: { orderId },
-              data: { status: "refunded" },
-            });
+            if (shouldRelease) {
+              await this.inventoryService.releaseReservation(orderId, tx);
+            }
           }
         }
-      }
-    } else if (this.prisma.isConnected) {
-      await this.prisma.paymentEvent.create({
-        data: {
-          id: eventId,
-          paymentId: null,
-          eventType: event || "unknown",
-          rawPayload: payload,
-        },
-      });
-    }
+      } else if (event === "refund.processed" || event === "refund.created") {
+        const refundEntity = payload.payload?.refund?.entity;
+        const paymentId = refundEntity?.payment_id;
+        const notesOrderId = refundEntity?.notes?.orderId;
 
-    return { received: true, eventId };
+        let paymentRecord = paymentId
+          ? await tx.payment.findFirst({ where: { gatewayPaymentId: paymentId } })
+          : null;
+        if (!paymentRecord && notesOrderId) {
+          paymentRecord = await tx.payment.findFirst({ where: { orderId: notesOrderId } });
+        }
+        const orderId = paymentRecord?.orderId || notesOrderId;
+
+        const recorded = await this.tryRecordWebhookEvent(
+          tx,
+          eventId,
+          paymentRecord?.id ?? null,
+          event,
+          payload,
+        );
+        if (!recorded) {
+          this.logger.log(`Concurrent duplicate webhook event ${eventId} ignored (idempotent).`);
+          return { received: true, idempotent: true, eventId };
+        }
+
+        if (orderId) {
+          const order = await tx.order.findUnique({ where: { id: orderId } });
+          if (order) {
+            const refundStatus = event === "refund.processed" ? "PROCESSED" : "APPROVED";
+            const refundAmount =
+              refundEntity?.amount != null ? Number(refundEntity.amount) / 100 : Number(order.grandTotal);
+            const gatewayRefundId = refundEntity?.id;
+
+            const existingRefund = gatewayRefundId
+              ? await tx.refund.findFirst({ where: { gatewayRefundId } })
+              : null;
+
+            if (existingRefund) {
+              await tx.refund.update({
+                where: { id: existingRefund.id },
+                data: { status: refundStatus },
+              });
+            } else {
+              await tx.refund.create({
+                data: {
+                  orderId,
+                  amount: refundAmount,
+                  reason: refundEntity?.notes?.reason || "Razorpay gateway refund",
+                  status: refundStatus,
+                  gatewayRefundId,
+                },
+              });
+            }
+
+            if (event === "refund.processed") {
+              await tx.order.update({
+                where: { id: orderId },
+                data: { paymentStatus: "refunded" },
+              });
+              await tx.payment.updateMany({
+                where: { orderId },
+                data: { status: "refunded" },
+              });
+            }
+          }
+        }
+      } else {
+        const recorded = await this.tryRecordWebhookEvent(tx, eventId, null, event || "unknown", payload);
+        if (!recorded) {
+          return { received: true, idempotent: true, eventId };
+        }
+      }
+
+      return { received: true, eventId };
+    });
   }
 }

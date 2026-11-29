@@ -312,4 +312,65 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
     expect(createdRefunds[0].status).toBe('PROCESSED');
     expect(updatedOrderStatus).toBe('refunded');
   });
+
+  it('rejects webhook payloads older than the 15-minute replay window', async () => {
+    const staleTimestampSec = Math.floor(Date.now() / 1000) - 20 * 60;
+    const rawBuffer = Buffer.from(
+      JSON.stringify({
+        event: 'payment.captured',
+        event_id: 'evt_stale_1',
+        created_at: staleTimestampSec,
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_stale_1',
+              order_id: 'order_gw_123',
+              status: 'captured',
+              currency: 'INR',
+              amount: 129900,
+              notes: { orderId: 'ATV-TEST-ORDER' },
+            },
+          },
+        },
+      }),
+      'utf-8',
+    );
+    const sig = crypto.createHmac('sha256', webhookSecret).update(rawBuffer).digest('hex');
+
+    await expect(paymentsService.processWebhook(sig, rawBuffer)).rejects.toThrow(BadRequestException);
+  });
+
+  it('treats concurrent P2002 PaymentEvent insert race as idempotent', async () => {
+    mockPrisma.$transaction = async (cb: any) => cb(mockPrisma);
+    mockPrisma.paymentEvent.create = async () => {
+      const err: any = new Error('Unique constraint failed');
+      err.code = 'P2002';
+      throw err;
+    };
+
+    const rawBuffer = Buffer.from(
+      JSON.stringify({
+        event: 'payment.captured',
+        event_id: 'evt_race_p2002',
+        created_at: Math.floor(Date.now() / 1000),
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_race_1',
+              order_id: 'order_gw_123',
+              status: 'captured',
+              currency: 'INR',
+              amount: 129900,
+              notes: { orderId: 'ATV-TEST-ORDER' },
+            },
+          },
+        },
+      }),
+      'utf-8',
+    );
+    const sig = crypto.createHmac('sha256', webhookSecret).update(rawBuffer).digest('hex');
+
+    const res = await paymentsService.processWebhook(sig, rawBuffer);
+    expect(res).toEqual({ received: true, idempotent: true, eventId: 'evt_race_p2002' });
+  });
 });

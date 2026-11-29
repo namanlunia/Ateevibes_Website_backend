@@ -312,123 +312,133 @@ export class InventoryService {
   /**
    * Commit reservation into permanent physical deduction upon payment verification.
    * Uses atomic claim-before-decrement to prevent concurrent webhook/expiry double-decrements.
+   * Accepts an optional transaction client so verify/webhook callers commit atomically.
    */
-  async commitReservation(orderId: string) {
-    if (!this.prisma.isConnected) return;
+  async commitReservation(orderId: string, txClient?: any) {
+    if (!this.prisma.isConnected && !txClient) return;
+    if (txClient) {
+      return this.commitReservationWithTx(txClient, orderId);
+    }
+    return this.prisma.$transaction((tx) => this.commitReservationWithTx(tx, orderId));
+  }
 
-    return this.prisma.$transaction(async (tx) => {
-      const reservations = await tx.stockReservation.findMany({
-        where: { orderId, status: 'ACTIVE' },
+  private async commitReservationWithTx(tx: any, orderId: string) {
+    const reservations = await tx.stockReservation.findMany({
+      where: { orderId, status: 'ACTIVE' },
+    });
+
+    if (reservations.length === 0) {
+      const allForOrder = await tx.stockReservation.findMany({
+        where: { orderId },
       });
+      const alreadyCommitted = allForOrder.some((r: any) => r.status === 'COMMITTED');
+      if (alreadyCommitted) {
+        this.logger.log(`Reservations for order ${orderId} already committed (idempotent).`);
+        return;
+      }
+      throw new ConflictException(
+        `Cannot commit stock for order ${orderId}: no ACTIVE stock reservations exist (expired or missing).`,
+      );
+    }
 
-      if (reservations.length === 0) {
-        const allForOrder = await tx.stockReservation.findMany({
-          where: { orderId },
+    for (const res of reservations) {
+      if (typeof tx.stockReservation.updateMany === 'function') {
+        const claimed = await tx.stockReservation.updateMany({
+          where: { id: res.id, status: 'ACTIVE' },
+          data: { status: 'COMMITTED' },
         });
-        const alreadyCommitted = allForOrder.some((r: any) => r.status === 'COMMITTED');
-        if (alreadyCommitted) {
-          this.logger.log(`Reservations for order ${orderId} already committed (idempotent).`);
-          return;
+        if (claimed.count === 0) {
+          continue;
         }
-        throw new ConflictException(
-          `Cannot commit stock for order ${orderId}: no ACTIVE stock reservations exist (expired or missing).`,
-        );
+      } else {
+        await tx.stockReservation.update({
+          where: { id: res.id },
+          data: { status: 'COMMITTED' },
+        });
       }
 
-      for (const res of reservations) {
-        if (typeof tx.stockReservation.updateMany === 'function') {
-          const claimed = await tx.stockReservation.updateMany({
-            where: { id: res.id, status: 'ACTIVE' },
-            data: { status: 'COMMITTED' },
-          });
-          if (claimed.count === 0) {
-            continue;
-          }
-        } else {
-          await tx.stockReservation.update({
-            where: { id: res.id },
-            data: { status: 'COMMITTED' },
-          });
-        }
-
-        await tx.variantStock.update({
-          where: {
-            variantId_size: {
-              variantId: res.variantId,
-              size: res.size,
-            },
-          },
-          data: {
-            quantity: { decrement: res.quantity },
-            reserved: { decrement: res.quantity },
-          },
-        });
-
-        await tx.inventoryMovement.create({
-          data: {
+      await tx.variantStock.update({
+        where: {
+          variantId_size: {
             variantId: res.variantId,
             size: res.size,
-            type: 'COMMIT',
-            quantity: -res.quantity,
-            referenceOrderId: orderId,
-            notes: `Committed physical stock for paid order ${orderId}`,
           },
-        });
-      }
-    });
+        },
+        data: {
+          quantity: { decrement: res.quantity },
+          reserved: { decrement: res.quantity },
+        },
+      });
+
+      await tx.inventoryMovement.create({
+        data: {
+          variantId: res.variantId,
+          size: res.size,
+          type: 'COMMIT',
+          quantity: -res.quantity,
+          referenceOrderId: orderId,
+          notes: `Committed physical stock for paid order ${orderId}`,
+        },
+      });
+    }
   }
 
   /**
-   * Release reservation upon checkout expiration or payment failure
+   * Release reservation upon checkout expiration or payment failure.
+   * Accepts an optional transaction client for atomic rollback with payment failures.
    */
-  async releaseReservation(orderId: string) {
-    if (!this.prisma.isConnected) return;
+  async releaseReservation(orderId: string, txClient?: any) {
+    if (!this.prisma.isConnected && !txClient) return;
+    if (txClient) {
+      return this.releaseReservationWithTx(txClient, orderId);
+    }
+    return this.prisma.$transaction((tx) => this.releaseReservationWithTx(tx, orderId));
+  }
 
-    return this.prisma.$transaction(async (tx) => {
-      const reservations = await tx.stockReservation.findMany({
-        where: { orderId, status: 'ACTIVE' },
-      });
+  private async releaseReservationWithTx(tx: any, orderId: string) {
+    const reservations = await tx.stockReservation.findMany({
+      where: { orderId, status: 'ACTIVE' },
+    });
 
-      for (const res of reservations) {
-        if (typeof tx.stockReservation.updateMany === 'function') {
-          const claimed = await tx.stockReservation.updateMany({
-            where: { id: res.id, status: 'ACTIVE' },
-            data: { status: 'RELEASED' },
-          });
-          if (claimed.count === 0) {
-            continue;
-          }
-        } else {
-          await tx.stockReservation.update({
-            where: { id: res.id },
-            data: { status: 'RELEASED' },
-          });
-        }
-
-        await tx.variantStock.update({
-          where: {
-            variantId_size: {
-              variantId: res.variantId,
-              size: res.size,
-            },
-          },
-          data: {
-            reserved: { decrement: res.quantity },
-          },
+    for (const res of reservations) {
+      if (typeof tx.stockReservation.updateMany === 'function') {
+        const claimed = await tx.stockReservation.updateMany({
+          where: { id: res.id, status: 'ACTIVE' },
+          data: { status: 'RELEASED' },
         });
-
-        await tx.inventoryMovement.create({
-          data: {
-            variantId: res.variantId,
-            size: res.size,
-            type: 'RELEASE',
-            quantity: 0,
-            referenceOrderId: orderId,
-            notes: `Released ${res.quantity} unit(s) reservation for order ${orderId}`,
-          },
+        if (claimed.count === 0) {
+          continue;
+        }
+      } else {
+        await tx.stockReservation.update({
+          where: { id: res.id },
+          data: { status: 'RELEASED' },
         });
       }
-    });
+
+      await tx.variantStock.update({
+        where: {
+          variantId_size: {
+            variantId: res.variantId,
+            size: res.size,
+          },
+        },
+        data: {
+          reserved: { decrement: res.quantity },
+        },
+      });
+
+      await tx.inventoryMovement.create({
+        data: {
+          variantId: res.variantId,
+          size: res.size,
+          type: 'RELEASE',
+          quantity: 0,
+          referenceOrderId: orderId,
+          notes: `Released ${res.quantity} unit(s) reservation for order ${orderId}`,
+        },
+      });
+    }
   }
 
   /**

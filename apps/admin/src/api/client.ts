@@ -1,4 +1,15 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+export function resolveAdminApiBaseUrl(rawUrl: string | undefined, isProd: boolean): string {
+  const trimmed = rawUrl?.trim();
+  if (isProd) {
+    if (!trimmed || !trimmed.startsWith('https://')) {
+      throw new Error('VITE_API_BASE_URL must be set to an https:// URL in production builds.');
+    }
+    return trimmed.replace(/\/$/, '');
+  }
+  return (trimmed || 'http://localhost:3000/api/v1').replace(/\/$/, '');
+}
+
+const API_BASE_URL = resolveAdminApiBaseUrl(import.meta.env.VITE_API_BASE_URL, import.meta.env.PROD);
 
 export class ApiError extends Error {
   statusCode: number;

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { ConfigService } from '@nestjs/config';
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'crypto';
 
 describe('PaymentsService Signature & Webhook Tests', () => {
@@ -81,5 +81,40 @@ describe('PaymentsService Signature & Webhook Tests', () => {
     ).rejects.toThrow(UnauthorizedException);
 
     expect(committedOrderId).toBeNull();
+  });
+
+  it('rejects createRazorpayOrder and demo_verified in production when keys are missing or placeholders', async () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const placeholderConfig = new ConfigService({
+        RAZORPAY_KEY_ID: 'rzp_test_placeholder',
+        RAZORPAY_KEY_SECRET: 'rzp_secret_placeholder',
+      });
+      const prodPayments = new PaymentsService(
+        {
+          isConnected: true,
+          order: { findUnique: async () => ({ id: 'ATV-PROD-1', grandTotal: 1299 }) },
+          payment: { findFirst: async () => null },
+        } as any,
+        placeholderConfig,
+        mockInventoryService,
+      );
+
+      await expect(prodPayments.createRazorpayOrder('ATV-PROD-1')).rejects.toThrow(
+        BadRequestException,
+      );
+
+      await expect(
+        prodPayments.verifyPaymentSignature({
+          orderId: 'ATV-PROD-1',
+          razorpayOrderId: 'order_sim_1',
+          razorpayPaymentId: 'pay_sim_1',
+          razorpaySignature: 'demo_verified',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
   });
 });

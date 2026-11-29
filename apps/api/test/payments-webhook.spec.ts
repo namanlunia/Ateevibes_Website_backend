@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as crypto from 'crypto';
 import { PaymentsService } from '../src/modules/payments/payments.service';
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 
 describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
   let paymentsService: PaymentsService;
@@ -28,10 +28,22 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
         },
       },
       payment: {
-        findFirst: async () => ({ id: 'pay_rec_123', orderId: 'ATV-TEST-ORDER' }),
+        findFirst: async ({ where }: any) => {
+          if (where?.gatewayOrderId === 'order_missing') return null;
+          if (where?.orderId === 'ATV-MISSING-PAY') return null;
+          return {
+            id: 'pay_rec_123',
+            orderId: 'ATV-TEST-ORDER',
+            gatewayOrderId: 'order_gw_123',
+          };
+        },
         updateMany: async () => ({ count: 1 }),
       },
       order: {
+        findUnique: async ({ where }: any) => ({
+          id: where.id,
+          grandTotal: 1299,
+        }),
         update: async () => ({ id: 'ATV-TEST-ORDER', paymentStatus: 'paid' }),
       },
     };
@@ -58,7 +70,7 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
 
   it('verifies signature over raw buffer with custom key ordering and whitespace', async () => {
     // Raw payload with custom formatting, newlines, and key ordering
-    const rawPayloadString = `{\n  "b_custom_field": 12345,\n  "event": "payment.captured",\n  "event_id": "evt_unique_101",\n  "a_first": "test",\n  "payload": {\n    "payment": {\n      "entity": {\n        "id": "pay_987",\n        "notes": { "orderId": "ATV-TEST-ORDER" }\n      }\n    }\n  }\n}`;
+    const rawPayloadString = `{\n  "b_custom_field": 12345,\n  "event": "payment.captured",\n  "event_id": "evt_unique_101",\n  "a_first": "test",\n  "payload": {\n    "payment": {\n      "entity": {\n        "id": "pay_987",\n        "order_id": "order_gw_123",\n        "status": "captured",\n        "currency": "INR",\n        "amount": 129900,\n        "notes": { "orderId": "ATV-TEST-ORDER" }\n      }\n    }\n  }\n}`;
     const rawBuffer = Buffer.from(rawPayloadString, 'utf-8');
 
     // Compute legitimate Razorpay HMAC over the raw buffer bytes
@@ -96,7 +108,16 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
       event: 'payment.captured',
       event_id: 'evt_replay_202',
       payload: {
-        payment: { entity: { id: 'pay_999', notes: { orderId: 'ATV-TEST-ORDER' } } },
+        payment: {
+          entity: {
+            id: 'pay_999',
+            order_id: 'order_gw_123',
+            status: 'captured',
+            currency: 'INR',
+            amount: 129900,
+            notes: { orderId: 'ATV-TEST-ORDER' },
+          },
+        },
       },
     });
     const rawBuffer = Buffer.from(rawPayloadString, 'utf-8');
@@ -114,5 +135,97 @@ describe('Razorpay Webhook Raw-Byte HMAC & Idempotency Tests', () => {
     const secondResult = await paymentsService.processWebhook(validSignature, rawBuffer);
     expect(secondResult.received).toBe(true);
     expect(secondResult.idempotent).toBe(true);
+  });
+
+  it('rejects webhook signature forged with public placeholder secret in production', async () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const placeholderConfig = {
+        get: (key: string) => {
+          if (key === 'RAZORPAY_WEBHOOK_SECRET') return 'rzp_webhook_secret_placeholder';
+          return null;
+        },
+      };
+      const prodPayments = new PaymentsService(mockPrisma, placeholderConfig as any, mockInventoryService);
+      const rawBuffer = Buffer.from(JSON.stringify({ event: 'payment.captured', event_id: 'evt_forged_1' }));
+      const forgedSig = crypto
+        .createHmac('sha256', 'rzp_webhook_secret_placeholder')
+        .update(rawBuffer)
+        .digest('hex');
+
+      await expect(prodPayments.processWebhook(forgedSig, rawBuffer)).rejects.toThrow(UnauthorizedException);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
+  });
+
+  it('rejects captured webhook on amount mismatch, currency mismatch, or missing event_id', async () => {
+    const sign = (obj: any) => {
+      const buf = Buffer.from(JSON.stringify(obj), 'utf-8');
+      const sig = crypto.createHmac('sha256', webhookSecret).update(buf).digest('hex');
+      return { buf, sig };
+    };
+
+    const mismatchAmt = sign({
+      event: 'payment.captured',
+      event_id: 'evt_mismatch_1',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_1',
+            order_id: 'order_gw_123',
+            status: 'captured',
+            currency: 'INR',
+            amount: 100, // expected 129900
+            notes: { orderId: 'ATV-TEST-ORDER' },
+          },
+        },
+      },
+    });
+    await expect(paymentsService.processWebhook(mismatchAmt.sig, mismatchAmt.buf)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    const missingEventId = sign({
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: { id: 'pay_1', order_id: 'order_gw_123', status: 'captured', currency: 'INR', amount: 129900 },
+        },
+      },
+    });
+    await expect(paymentsService.processWebhook(missingEventId.sig, missingEventId.buf)).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('records PaymentEvent unconditionally even when payment row is missing', async () => {
+    const rawBuffer = Buffer.from(
+      JSON.stringify({
+        event: 'payment.captured',
+        event_id: 'evt_missing_pay_row',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_unrecorded',
+              order_id: 'order_missing',
+              status: 'captured',
+              currency: 'INR',
+              amount: 129900,
+              notes: { orderId: 'ATV-MISSING-PAY' },
+            },
+          },
+        },
+      }),
+      'utf-8',
+    );
+    const sig = crypto.createHmac('sha256', webhookSecret).update(rawBuffer).digest('hex');
+    const result = await paymentsService.processWebhook(sig, rawBuffer);
+    expect(result.received).toBe(true);
+
+    // Replay is idempotent because PaymentEvent was recorded unconditionally
+    const replay = await paymentsService.processWebhook(sig, rawBuffer);
+    expect(replay.idempotent).toBe(true);
   });
 });

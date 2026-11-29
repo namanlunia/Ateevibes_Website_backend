@@ -21,12 +21,30 @@ export class PaymentsService {
   ) {}
 
   async createRazorpayOrder(orderId: string) {
+    const isSimulation = isPaymentSimulationEnabled(
+      this.configService,
+      this.prisma.isConnected,
+    );
+    const keyId = this.configService.get<string>("RAZORPAY_KEY_ID");
+    const keySecret = this.configService.get<string>("RAZORPAY_KEY_SECRET");
+    const hasRealKeys = Boolean(
+      keyId &&
+        keyId !== "rzp_test_placeholder" &&
+        keySecret &&
+        keySecret !== "rzp_secret_placeholder",
+    );
+
     if (!this.prisma.isConnected) {
+      if (process.env.NODE_ENV === "production" || !isSimulation) {
+        throw new BadRequestException("Payment gateway is unavailable in offline mode.");
+      }
       return {
         id: `order_mock_${Date.now()}`,
+        gatewayOrderId: `order_mock_${Date.now()}`,
         currency: "INR",
         amount: 129900,
         status: "created",
+        isSimulation: true,
       };
     }
 
@@ -38,18 +56,19 @@ export class PaymentsService {
       throw new BadRequestException(`Order ${orderId} not found.`);
     }
 
-    const keyId = this.configService.get("RAZORPAY_KEY_ID");
-    const keySecret = this.configService.get("RAZORPAY_KEY_SECRET");
-
     // Amount in paise
     const amountInPaise = Math.round(Number(order.grandTotal) * 100);
 
-    // If real credentials are not provided, return transparent sandbox simulation payload
-    if (!keyId || keyId === "rzp_test_placeholder") {
+    // Reject missing or placeholder credentials in production or when simulation is disabled
+    if (!hasRealKeys) {
+      if (process.env.NODE_ENV === "production" || !isSimulation) {
+        throw new BadRequestException("Razorpay payment gateway credentials are not configured.");
+      }
+
       const mockGatewayOrderId = `order_sim_${Date.now()}`;
       await this.prisma.payment.upsert({
         where: { id: `pay-${order.id}` },
-        update: { gatewayOrderId: mockGatewayOrderId },
+        update: { gatewayOrderId: mockGatewayOrderId, gateway: "RAZORPAY_SIMULATION", amount: order.grandTotal },
         create: {
           id: `pay-${order.id}`,
           orderId: order.id,
@@ -126,7 +145,15 @@ export class PaymentsService {
       this.configService,
       this.prisma.isConnected,
     );
-    const keySecret = this.configService.get("RAZORPAY_KEY_SECRET") || "rzp_secret_placeholder";
+    const rawKeySecret = this.configService.get<string>("RAZORPAY_KEY_SECRET");
+    const isPlaceholderSecret =
+      !rawKeySecret || rawKeySecret.trim() === "" || rawKeySecret.trim() === "rzp_secret_placeholder";
+
+    if ((!isSimulation || process.env.NODE_ENV === "production") && isPlaceholderSecret) {
+      throw new UnauthorizedException("Razorpay secret is not configured for payment verification.");
+    }
+
+    const keySecret = isPlaceholderSecret ? "rzp_secret_placeholder" : rawKeySecret.trim();
 
     if (this.prisma.isConnected) {
       // Look up payment row by { orderId, gatewayOrderId }
@@ -141,7 +168,7 @@ export class PaymentsService {
       });
 
       if (!paymentRecord) {
-        if (!isSimulation) {
+        if (!isSimulation || process.env.NODE_ENV === "production") {
           throw new BadRequestException("Payment session not found for this order.");
         }
       } else {
@@ -152,7 +179,7 @@ export class PaymentsService {
           throw new BadRequestException("Payment session amount mismatch with order total.");
         }
       }
-    } else if (!isSimulation) {
+    } else if (!isSimulation || process.env.NODE_ENV === "production") {
       throw new BadRequestException("Payment session not found for this order.");
     }
 
@@ -168,9 +195,13 @@ export class PaymentsService {
     const isSignatureMatch =
       bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 
-    const isMatch =
-      isSignatureMatch ||
-      (isSimulation && keySecret === "rzp_secret_placeholder" && body.razorpaySignature === "demo_verified");
+    const allowDemoShortcut =
+      isSimulation &&
+      process.env.NODE_ENV !== "production" &&
+      isPlaceholderSecret &&
+      body.razorpaySignature === "demo_verified";
+
+    const isMatch = isSignatureMatch || allowDemoShortcut;
 
     if (!isMatch) {
       throw new UnauthorizedException("Invalid payment signature verification.");
@@ -206,8 +237,19 @@ export class PaymentsService {
       this.configService,
       this.prisma.isConnected,
     );
-    const webhookSecret =
-      this.configService.get("RAZORPAY_WEBHOOK_SECRET") || "rzp_webhook_secret_placeholder";
+    const rawWebhookSecret = this.configService.get<string>("RAZORPAY_WEBHOOK_SECRET");
+    const isPlaceholderWebhookSecret =
+      !rawWebhookSecret ||
+      rawWebhookSecret.trim() === "" ||
+      rawWebhookSecret.trim() === "rzp_webhook_secret_placeholder";
+
+    if ((!isSimulation || process.env.NODE_ENV === "production") && isPlaceholderWebhookSecret) {
+      throw new UnauthorizedException("Invalid or unconfigured Razorpay webhook secret.");
+    }
+
+    const webhookSecret = isPlaceholderWebhookSecret
+      ? "rzp_webhook_secret_placeholder"
+      : rawWebhookSecret.trim();
 
     const rawBuffer = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf-8");
 
@@ -226,12 +268,12 @@ export class PaymentsService {
     const signatureMatches =
       bufExp.length === bufSig.length && crypto.timingSafeEqual(bufExp, bufSig);
 
-    if (isSimulation) {
-      if (webhookSecret !== "rzp_webhook_secret_placeholder" && !signatureMatches) {
+    if (isSimulation && process.env.NODE_ENV !== "production") {
+      if (!isPlaceholderWebhookSecret && !signatureMatches) {
         throw new UnauthorizedException("Invalid webhook signature");
       }
     } else {
-      // In production, invalid or missing signature ALWAYS throws
+      // In production or non-simulation, invalid or missing signature ALWAYS throws
       if (!signatureMatches) {
         throw new UnauthorizedException("Invalid webhook signature");
       }
@@ -245,7 +287,10 @@ export class PaymentsService {
     }
 
     const event = payload.event;
-    const eventId = payload.event_id || payload.id || `evt_${Date.now()}`;
+    const eventId = payload.event_id || payload.id;
+    if (!eventId || typeof eventId !== "string" || eventId.trim() === "") {
+      throw new BadRequestException("Webhook payload missing event identifier.");
+    }
     this.logger.log(`Received Razorpay webhook event: ${event} (Event ID: ${eventId})`);
 
     // Idempotency check via PaymentEvent table
@@ -261,42 +306,90 @@ export class PaymentsService {
 
     if (event === "payment.captured" && this.prisma.isConnected) {
       const paymentEntity = payload.payload?.payment?.entity;
-      const orderId = paymentEntity?.notes?.orderId;
-      const paymentId = paymentEntity?.id;
-
-      if (orderId) {
-        const paymentRecord = await this.prisma.payment.findFirst({
-          where: { orderId },
-        });
-
-        if (paymentRecord) {
-          await this.prisma.paymentEvent.create({
-            data: {
-              id: eventId,
-              paymentId: paymentRecord.id,
-              eventType: event,
-              rawPayload: payload,
-            },
-          });
-        }
-
-        await this.prisma.order.update({
-          where: { id: orderId },
-          data: { paymentStatus: "paid" },
-        });
-
-        if (paymentId) {
-          await this.prisma.payment.updateMany({
-            where: { orderId },
-            data: {
-              gatewayPaymentId: paymentId,
-              status: "paid",
-            },
-          });
-        }
-
-        await this.inventoryService.commitReservation(orderId);
+      if (!paymentEntity) {
+        throw new BadRequestException("Missing payment entity in payment.captured webhook.");
       }
+      if (paymentEntity.status !== "captured") {
+        throw new BadRequestException(`Expected captured status, got '${paymentEntity.status}'.`);
+      }
+      if (paymentEntity.currency !== "INR") {
+        throw new BadRequestException(`Unsupported currency '${paymentEntity.currency}'. Expected INR.`);
+      }
+
+      const gatewayOrderId = paymentEntity.order_id;
+      const notesOrderId = paymentEntity.notes?.orderId;
+      const paymentId = paymentEntity.id;
+
+      let paymentRecord = gatewayOrderId
+        ? await this.prisma.payment.findFirst({ where: { gatewayOrderId } })
+        : null;
+      if (!paymentRecord && notesOrderId) {
+        paymentRecord = await this.prisma.payment.findFirst({ where: { orderId: notesOrderId } });
+      }
+
+      const orderId = paymentRecord?.orderId || notesOrderId;
+      if (!orderId) {
+        throw new BadRequestException("Webhook payment event cannot be matched to an order.");
+      }
+
+      if (
+        paymentRecord?.gatewayOrderId &&
+        gatewayOrderId &&
+        paymentRecord.gatewayOrderId !== gatewayOrderId
+      ) {
+        throw new BadRequestException("Gateway order ID mismatch on captured payment webhook.");
+      }
+
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+      });
+      if (!order) {
+        throw new BadRequestException(`Order ${orderId} not found.`);
+      }
+
+      const expectedPaise = Math.round(Number(order.grandTotal) * 100);
+      const actualPaise = Number(paymentEntity.amount);
+      if (!Number.isFinite(actualPaise) || actualPaise !== expectedPaise) {
+        throw new BadRequestException(
+          `Webhook payment amount mismatch: expected ${expectedPaise} paise, got ${paymentEntity.amount}.`,
+        );
+      }
+
+      await this.prisma.paymentEvent.create({
+        data: {
+          id: eventId,
+          paymentId: paymentRecord?.id ?? null,
+          eventType: event,
+          rawPayload: payload,
+        },
+      });
+
+      await this.prisma.order.update({
+        where: { id: orderId },
+        data: { paymentStatus: "paid" },
+      });
+
+      if (paymentId) {
+        await this.prisma.payment.updateMany({
+          where: { orderId },
+          data: {
+            gatewayPaymentId: paymentId,
+            ...(gatewayOrderId ? { gatewayOrderId } : {}),
+            status: "paid",
+          },
+        });
+      }
+
+      await this.inventoryService.commitReservation(orderId);
+    } else if (this.prisma.isConnected) {
+      await this.prisma.paymentEvent.create({
+        data: {
+          id: eventId,
+          paymentId: null,
+          eventType: event || "unknown",
+          rawPayload: payload,
+        },
+      });
     }
 
     return { received: true, eventId };

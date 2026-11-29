@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
 import { ConfigService } from "@nestjs/config";
+import { Role } from "@ateevibes/shared";
 import { PrismaService } from "../../prisma/prisma.service";
 import { getRequiredSecret } from "../../config/required-env";
 
@@ -39,7 +40,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!user || !user.isActive) {
         throw new UnauthorizedException("User account not found or deactivated.");
       }
-      return user;
+      return {
+        ...user,
+        role: payload.role === Role.CUSTOMER ? Role.CUSTOMER : user.role,
+      };
     }
 
     // Fallback if running with mock/in-memory adapter

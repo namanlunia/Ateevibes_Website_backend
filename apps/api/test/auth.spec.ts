@@ -1,9 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as bcrypt from 'bcryptjs';
+import { ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { AuthService } from '../src/modules/auth/auth.service';
+import { JwtStrategy } from '../src/modules/auth/jwt.strategy';
+import { RolesGuard } from '../src/common/guards/roles.guard';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Role } from '@ateevibes/shared';
 import { isAuthFallbackEnabled, isPaymentSimulationEnabled, isSwaggerEnabled } from '../src/common/mock-mode';
+import { validateSecretsOrThrow } from '../src/config/required-env';
 
 describe('AuthService & Production Mode Safety Tests', () => {
   let authService: AuthService;
@@ -120,6 +126,74 @@ describe('AuthService & Production Mode Safety Tests', () => {
       expect(isSwaggerEnabled()).toBe(true);
       expect(isSwaggerEnabled('development')).toBe(true);
       expect(isSwaggerEnabled(undefined)).toBe(true);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
+  });
+
+  it('forces CUSTOMER-only token for staff user logging in via customerLogin and blocks admin endpoint', async () => {
+    const passwordHash = await bcrypt.hash('StaffPass123!', 10);
+    const connectedPrisma: any = {
+      isConnected: true,
+      user: {
+        findUnique: async () => ({
+          id: 'staff-admin-1',
+          email: 'staff.admin@ateevibes.com',
+          name: 'Admin User',
+          role: Role.ADMIN,
+          isActive: true,
+          passwordHash,
+        }),
+      },
+    };
+    const connectedAuth = new AuthService(connectedPrisma, jwtService, configService);
+    const loginResult = await connectedAuth.customerLogin({
+      email: 'staff.admin@ateevibes.com',
+      password: 'StaffPass123!',
+    });
+
+    expect(loginResult.user.role).toBe(Role.CUSTOMER);
+    const decoded: any = jwtService.verify(loginResult.accessToken, { secret: TEST_JWT_SECRET });
+    expect(decoded.role).toBe(Role.CUSTOMER);
+
+    const strategy = new JwtStrategy(configService, connectedPrisma);
+    const validatedUser = await strategy.validate(decoded);
+    expect(validatedUser.role).toBe(Role.CUSTOMER);
+
+    const reflector = { getAllAndOverride: () => [Role.OWNER, Role.ADMIN] } as unknown as Reflector;
+    const guard = new RolesGuard(reflector);
+    const mockContext: any = {
+      getHandler: () => ({}),
+      getClass: () => ({}),
+      switchToHttp: () => ({ getRequest: () => ({ user: validatedUser }) }),
+    };
+    expect(() => guard.canActivate(mockContext)).toThrow(ForbiddenException);
+  });
+
+  it('fails fast via validateSecretsOrThrow when secrets or Razorpay placeholders are present in production', () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const missingJwtConfig = new ConfigService({});
+      expect(() => validateSecretsOrThrow(missingJwtConfig)).toThrow(/JWT_SECRET/);
+
+      const placeholderRzpConfig = new ConfigService({
+        JWT_SECRET: TEST_JWT_SECRET,
+        JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
+        RAZORPAY_KEY_ID: 'rzp_test_placeholder',
+        RAZORPAY_KEY_SECRET: 'rzp_secret_placeholder',
+        RAZORPAY_WEBHOOK_SECRET: 'rzp_webhook_secret_placeholder',
+      });
+      expect(() => validateSecretsOrThrow(placeholderRzpConfig)).toThrow(/RAZORPAY_KEY_ID/);
+
+      const validProdConfig = new ConfigService({
+        JWT_SECRET: TEST_JWT_SECRET,
+        JWT_REFRESH_SECRET: TEST_REFRESH_SECRET,
+        RAZORPAY_KEY_ID: 'rzp_live_123456',
+        RAZORPAY_KEY_SECRET: 'live_secret_xyz_123456789',
+        RAZORPAY_WEBHOOK_SECRET: 'live_whsec_xyz_123456789',
+      });
+      expect(() => validateSecretsOrThrow(validProdConfig)).not.toThrow();
     } finally {
       process.env.NODE_ENV = originalEnv;
     }

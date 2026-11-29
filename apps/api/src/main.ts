@@ -9,6 +9,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { PrismaService } from './prisma/prisma.service';
 import { isSwaggerEnabled } from './common/mock-mode';
+import { validateSecretsOrThrow } from './config/required-env';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -24,6 +25,7 @@ async function bootstrap() {
   app.use(compression());
 
   const configService = app.get(ConfigService);
+  validateSecretsOrThrow(configService);
   const port = configService.get<number>('PORT') || 3000;
   const apiPrefix = configService.get<string>('API_PREFIX') || 'api/v1';
 

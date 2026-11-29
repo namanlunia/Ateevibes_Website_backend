@@ -30,6 +30,29 @@ export function validateSecretsOrThrow(
       "FATAL: JWT_SECRET and JWT_REFRESH_SECRET must be distinct and differ from each other."
     );
   }
+
+  if (process.env.NODE_ENV === "production") {
+    const rzpKeyId = configService.get("RAZORPAY_KEY_ID") || process.env.RAZORPAY_KEY_ID;
+    const rzpKeySecret = configService.get("RAZORPAY_KEY_SECRET") || process.env.RAZORPAY_KEY_SECRET;
+    const rzpWebhookSecret =
+      configService.get("RAZORPAY_WEBHOOK_SECRET") || process.env.RAZORPAY_WEBHOOK_SECRET;
+
+    if (!rzpKeyId || rzpKeyId === "rzp_test_placeholder") {
+      throw new Error(
+        "FATAL: RAZORPAY_KEY_ID must be set to a live/non-placeholder key in production."
+      );
+    }
+    if (!rzpKeySecret || rzpKeySecret === "rzp_secret_placeholder") {
+      throw new Error(
+        "FATAL: RAZORPAY_KEY_SECRET must be set to a non-placeholder secret in production."
+      );
+    }
+    if (!rzpWebhookSecret || rzpWebhookSecret === "rzp_webhook_secret_placeholder") {
+      throw new Error(
+        "FATAL: RAZORPAY_WEBHOOK_SECRET must be set to a non-placeholder secret in production."
+      );
+    }
+  }
 }
 
 export function getRequiredSecret(

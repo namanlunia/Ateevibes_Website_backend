@@ -172,7 +172,12 @@ export class AuthService {
 
     this.recordSuccessfulLogin(email);
 
-    return this.generateTokens(user);
+    return this.generateTokens({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: Role.CUSTOMER,
+    });
   }
 
   async customerSignup(dto: SignupDto) {
@@ -220,7 +225,12 @@ export class AuthService {
       })
       .catch(() => null);
 
-    return this.generateTokens(user);
+    return this.generateTokens({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: Role.CUSTOMER,
+    });
   }
 
   async refreshToken(dto: RefreshTokenDto) {
@@ -252,7 +262,12 @@ export class AuthService {
         throw new UnauthorizedException("Invalid session.");
       }
 
-      return this.generateTokens(user);
+      return this.generateTokens({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: payload.role === Role.CUSTOMER ? Role.CUSTOMER : user.role,
+      });
     } catch {
       throw new UnauthorizedException("Refresh token is invalid or expired.");
     }

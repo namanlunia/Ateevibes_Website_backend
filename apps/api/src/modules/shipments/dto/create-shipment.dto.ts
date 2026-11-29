@@ -1,5 +1,15 @@
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+
+export const ALLOWED_SHIPMENT_EVENT_STATUSES = [
+  'DISPATCHED',
+  'SHIPPED',
+  'IN_TRANSIT',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+] as const;
+
+export type ShipmentEventStatus = (typeof ALLOWED_SHIPMENT_EVENT_STATUSES)[number];
 
 export class CreateShipmentDto {
   @ApiProperty({ example: 'atv-ord-123' })
@@ -29,8 +39,10 @@ export class CreateShipmentDto {
 }
 
 export class AddShipmentEventDto {
-  @ApiProperty({ example: 'IN_TRANSIT' })
-  @IsString()
+  @ApiProperty({ enum: ALLOWED_SHIPMENT_EVENT_STATUSES, example: 'IN_TRANSIT' })
+  @IsIn(ALLOWED_SHIPMENT_EVENT_STATUSES, {
+    message: `Shipment status must be one of: ${ALLOWED_SHIPMENT_EVENT_STATUSES.join(', ')}`,
+  })
   @IsNotEmpty()
   status!: string;
 

@@ -81,6 +81,7 @@ export const OrdersPage: React.FC = () => {
     try {
       await apiClient('shipments', {
         method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
         body: JSON.stringify({
           orderId: selectedOrder.id,
           courier,

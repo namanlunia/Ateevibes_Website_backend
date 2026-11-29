@@ -59,6 +59,7 @@ export const SettingsPage: React.FC = () => {
     try {
       await apiClient('admin/users', {
         method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
         body: JSON.stringify({
           name: newName.trim(),
           email: newEmail.trim().toLowerCase(),

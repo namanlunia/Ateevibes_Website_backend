@@ -5,11 +5,15 @@ import { CheckoutService } from './checkout.service';
 import { QuoteCheckoutDto, CreateOrderDto } from './dto/checkout.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { IdempotencyService } from '../../common/idempotency/idempotency.service';
 
 @ApiTags('Checkout & Pricing')
 @Controller('checkout')
 export class CheckoutController {
-  constructor(private readonly checkoutService: CheckoutService) {}
+  constructor(
+    private readonly checkoutService: CheckoutService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
@@ -33,9 +37,17 @@ export class CheckoutController {
   @ApiResponse({ status: 201, description: 'Order created with active stock reservation' })
   async createOrder(
     @Body() dto: CreateOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
     @CurrentUser('id') customerId?: string,
     @Headers('authorization') authHeader?: string,
   ) {
-    return this.checkoutService.createOrder(dto, customerId, authHeader);
+    return this.idempotencyService.execute({
+      key: idempotencyKey,
+      route: 'POST:/api/v1/checkout/create-order',
+      principal: customerId ? `user:${customerId}` : 'guest',
+      body: dto,
+      statusCode: HttpStatus.CREATED,
+      handler: () => this.checkoutService.createOrder(dto, customerId, authHeader),
+    });
   }
 }

@@ -4,11 +4,16 @@ import { Throttle } from '@nestjs/throttler';
 import { PaymentsService } from './payments.service';
 import { CreateRazorpayOrderDto, VerifyPaymentDto } from './dto/payments.dto';
 import { Public } from '../../common/decorators/public.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { IdempotencyService } from '../../common/idempotency/idempotency.service';
 
 @ApiTags('Payments')
 @Controller('payments')
 export class PaymentsController {
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(
+    private readonly paymentsService: PaymentsService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
@@ -28,8 +33,19 @@ export class PaymentsController {
   @Post('verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Verify gateway payment signature and commit stock' })
-  async verifyPaymentSignature(@Body() body: VerifyPaymentDto) {
-    return this.paymentsService.verifyPaymentSignature(body);
+  async verifyPaymentSignature(
+    @Body() body: VerifyPaymentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+    @CurrentUser('id') customerId?: string,
+  ) {
+    return this.idempotencyService.execute({
+      key: idempotencyKey,
+      route: 'POST:/api/v1/payments/verify',
+      principal: customerId ? `user:${customerId}` : 'guest',
+      body,
+      statusCode: HttpStatus.OK,
+      handler: () => this.paymentsService.verifyPaymentSignature(body),
+    });
   }
 
   @Public()

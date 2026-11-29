@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Headers, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { InventoryService } from './inventory.service';
 import { AdjustStockDto, ReceiveStockDto } from './dto/inventory.dto';
@@ -7,13 +7,17 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Role } from '@ateevibes/shared';
+import { IdempotencyService } from '../../common/idempotency/idempotency.service';
 
 @ApiTags('Inventory Management')
 @Controller('admin/inventory')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(
+    private readonly inventoryService: InventoryService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   @Roles(Role.OWNER, Role.ADMIN, Role.INVENTORY_MANAGER, Role.PRODUCT_MANAGER, Role.ANALYST)
   @Get()
@@ -45,8 +49,16 @@ export class InventoryController {
   async adjustStock(
     @Body() dto: AdjustStockDto,
     @CurrentUser('id') actorId: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.inventoryService.adjustStock(dto, actorId);
+    return this.idempotencyService.execute({
+      key: idempotencyKey,
+      route: 'POST:/api/v1/admin/inventory/adjust',
+      principal: `user:${actorId || 'staff'}`,
+      body: dto,
+      statusCode: 201,
+      handler: () => this.inventoryService.adjustStock(dto, actorId),
+    });
   }
 
   @Roles(Role.OWNER, Role.ADMIN, Role.INVENTORY_MANAGER)
@@ -55,7 +67,15 @@ export class InventoryController {
   async receiveStock(
     @Body() dto: ReceiveStockDto,
     @CurrentUser('id') actorId: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.inventoryService.receiveStock(dto, actorId);
+    return this.idempotencyService.execute({
+      key: idempotencyKey,
+      route: 'POST:/api/v1/admin/inventory/receive',
+      principal: `user:${actorId || 'staff'}`,
+      body: dto,
+      statusCode: 201,
+      handler: () => this.inventoryService.receiveStock(dto, actorId),
+    });
   }
 }

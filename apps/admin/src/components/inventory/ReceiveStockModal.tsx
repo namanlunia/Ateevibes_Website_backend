@@ -80,6 +80,7 @@ export const ReceiveStockModal: React.FC<ReceiveStockModalProps> = ({
     try {
       await apiClient("admin/inventory/receive", {
         method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           variantId: selectedVariantId,
           size: selectedSize,

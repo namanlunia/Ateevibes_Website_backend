@@ -71,6 +71,7 @@ export const InventoryPage: React.FC = () => {
     try {
       await apiClient('admin/inventory/adjust', {
         method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
         body: JSON.stringify({
           variantId: selectedStock.variantId,
           size: selectedStock.size,
